@@ -113,6 +113,30 @@ class BoardStateTests(TestCase):
         self.assertEqual(board.hidden[b.DONE], 2)
         self.assertEqual(len(board.cards[b.QUEUED]), 4)
 
+    def test_attention_states_share_the_to_check_column_with_reason(self):
+        self.assertEqual(
+            {b.column_for_state(s) for s in (b.UNCERTAIN, b.REVIEW_DEVIATION,
+                                               b.REVIEW_DEVIATION_FOLLOWUP, b.REVIEW_PASS_HINTS)},
+            {b.TO_CHECK})
+        for key in (b.UNCERTAIN, b.REVIEW_DEVIATION, b.REVIEW_DEVIATION_FOLLOWUP,
+                    b.REVIEW_PASS_HINTS):
+            self.assertNotIn(key, b.COLUMNS)
+        self.assertEqual(b.column_for_state(b.MERGE_MISSING), b.MERGE_MISSING)
+        uncertain = self.job(completion_uncertain=True)
+        board = b.build_board([uncertain])
+        self.assertEqual(board.cards[b.TO_CHECK], [uncertain])
+        self.assertEqual(uncertain.board_state, b.UNCERTAIN)
+        self.assertEqual(uncertain.board_reason.label, 'Unklar / ggf. unvollständig')
+
+    def test_to_check_caps_only_pass_with_hints(self):
+        hints = [self.job(kind=ClaudeQueueJobKind.REVIEW, review_verdict='pass') for _ in range(3)]
+        uncertain = [self.job(completion_uncertain=True) for _ in range(3)]
+        with patch.object(ClaudeQueueJob, 'review_hint_count', new_callable=PropertyMock,
+                          return_value=1):
+            board = b.build_board(hints + uncertain, cap=1)
+        self.assertEqual(len(board.cards[b.TO_CHECK]), 4)
+        self.assertEqual(board.hidden[b.TO_CHECK], 2)
+
 
 class BoardViewTests(TestCase):
     def setUp(self):
@@ -149,6 +173,13 @@ class BoardViewTests(TestCase):
         r = self.client.get(reverse('claude-queue-jobs'))
         self.assertContains(r, 'Trotz Befunden schließen')
         self.assertContains(r, 'cqb-col is-quiet')
+        # The unclear review sits in "Überprüfen" and names its reason.
+        self.assertContains(r, 'id="cqb-col-to_check"')
+        self.assertContains(r, 'Überprüfen')
+        self.assertContains(r, 'Unklar / ggf. unvollständig')
+        self.assertNotContains(r, 'cqb-col-uncertain')
+        # Empty columns are collapsed.
+        self.assertContains(r, 'cqb-col is-empty" id="cqb-col-queued"')
 
     def test_list_pagination_links_keep_list_view(self):
         for _ in range(25):

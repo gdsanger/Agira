@@ -10,6 +10,11 @@ cannot go stale or disagree with the fields it is derived from.
 
 The "Done" in the review/merge columns is only a mnemonic; the columns do not
 repeat it.
+
+States and columns are not 1:1: every state that asks a human to take a look
+(unclear result, review deviation with or without follow-up issue, passed with
+hints) shares the single column "Überprüfen", and the card names the reason
+(``REVIEW_REASONS``). This keeps the board readable on a Full HD screen.
 """
 
 from dataclasses import dataclass
@@ -34,6 +39,9 @@ REVIEW_DEVIATION_FOLLOWUP = 'review_deviation_followup'
 REVIEW_PASS_HINTS = 'review_pass_hints'
 REVIEW_PASS = 'review_pass'
 
+# Column key of the shared attention column.
+TO_CHECK = 'to_check'
+
 
 @dataclass(frozen=True)
 class BoardColumn:
@@ -54,21 +62,54 @@ COLUMNS: Dict[str, BoardColumn] = {c.key: c for c in [
                 'Läuft, wartet auf Abo-Kontingent oder Epic wird orchestriert'),
     BoardColumn(FAILED, 'Failed', 'bi-exclamation-triangle', 'danger',
                 'Fehlgeschlagen oder abgebrochen'),
-    BoardColumn(UNCERTAIN, 'Unklar / ggf. unvollständig', 'bi-question-circle', 'warning',
-                'Fertig, aber das Ergebnis sieht unvollständig aus bzw. das Review-Urteil ist unklar – Mensch muss prüfen'),
+    BoardColumn(TO_CHECK, 'Überprüfen', 'bi-eye', 'warning',
+                'Mensch muss draufschauen: Ergebnis unklar/ggf. unvollständig, Review-Abweichung '
+                '(mit oder ohne Folge-Issue) oder Review bestanden mit Hinweisen. '
+                'Der Grund steht auf der Kachel.'),
     BoardColumn(MERGE_MISSING, 'Merge fehlt', 'bi-git', 'info',
                 'Umsetzung fertig, PR ist noch nicht gemergt'),
-    BoardColumn(REVIEW_DEVIATION, 'Abweichung', 'bi-exclamation-diamond', 'warning',
-                'Review fand Abweichungen, noch kein Folge-Issue'),
-    BoardColumn(REVIEW_DEVIATION_FOLLOWUP, 'Abweichung + Folge-Issue', 'bi-link-45deg', 'warning',
-                'Review fand Abweichungen, ein Folge-Issue wurde angelegt – bis dieses geschlossen ist'),
-    BoardColumn(REVIEW_PASS_HINTS, 'Passed mit Hinweisen', 'bi-check-circle', 'success',
-                'Review bestanden, mit nicht blockierenden Hinweisen', capped=True),
     BoardColumn(REVIEW_PASS, 'Passed', 'bi-patch-check', 'success',
                 'Review ohne Befund bestanden', capped=True, quiet=True),
     BoardColumn(DONE, 'Erledigt', 'bi-check-lg', 'success',
                 'Erledigt: Umsetzung gemergt (bzw. ohne PR) oder Review abgehakt (Hinweise gelesen, Folge-Issue/Item geschlossen, Befund überschrieben)', capped=True, quiet=True),
 ]}
+
+
+@dataclass(frozen=True)
+class ReviewReason:
+    label: str
+    icon: str
+    css: str  # bootstrap badge classes
+    hint: str
+
+
+# Why a card sits in "Überprüfen"; shown as a badge on the card.
+REVIEW_REASONS: Dict[str, ReviewReason] = {
+    UNCERTAIN: ReviewReason(
+        'Unklar / ggf. unvollständig', 'bi-question-circle', 'bg-warning text-dark',
+        'Fertig, aber das Ergebnis sieht unvollständig aus bzw. das Review-Urteil ist unklar'),
+    REVIEW_DEVIATION: ReviewReason(
+        'Abweichung', 'bi-exclamation-diamond', 'bg-danger',
+        'Review fand Abweichungen, noch kein Folge-Issue'),
+    REVIEW_DEVIATION_FOLLOWUP: ReviewReason(
+        'Abweichung + Folge-Issue', 'bi-link-45deg', 'bg-danger',
+        'Review fand Abweichungen, ein Folge-Issue wurde angelegt – bis dieses geschlossen ist'),
+    REVIEW_PASS_HINTS: ReviewReason(
+        'Passed mit Hinweisen', 'bi-lightbulb', 'bg-success',
+        'Review bestanden, mit nicht blockierenden Hinweisen'),
+}
+
+# Board state -> column key (identity unless the state shares a column).
+STATE_COLUMN: Dict[str, str] = {state: TO_CHECK for state in REVIEW_REASONS}
+
+# States whose cards are capped inside a column that is otherwise not capped:
+# "Passed mit Hinweisen" piles up over time, the other reasons must never be hidden.
+_CAPPED_STATES = {REVIEW_PASS_HINTS}
+
+
+def column_for_state(state: str) -> str:
+    return STATE_COLUMN.get(state, state)
+
 
 _QUEUED_STATUSES = (ClaudeQueueJobStatus.QUEUED, ClaudeQueueJobStatus.BLOCKED)
 _RUNNING_STATUSES = (
@@ -147,14 +188,23 @@ class Board:
 
 
 def build_board(jobs: Iterable[ClaudeQueueJob], cap: int = 15) -> Board:
-    """Sort ``jobs`` (newest first) into columns; capped columns keep ``cap`` cards."""
+    """Sort ``jobs`` (newest first) into columns; capped columns keep ``cap`` cards.
+
+    Capping counts per state, so in "Überprüfen" only the "Passed mit Hinweisen"
+    cards are capped and unclear runs or deviations are always shown.
+    """
     cards = {key: [] for key in COLUMNS}
     hidden = {key: 0 for key in COLUMNS}
+    per_state: Dict[str, int] = {}
     for job in jobs:
-        key = derive_board_state(job)
-        job.board_state = key
-        if COLUMNS[key].capped and len(cards[key]) >= cap:
-            hidden[key] += 1
-            continue
-        cards[key].append(job)
+        state = derive_board_state(job)
+        column = column_for_state(state)
+        job.board_state = state
+        job.board_reason = REVIEW_REASONS.get(state)
+        if COLUMNS[column].capped or state in _CAPPED_STATES:
+            if per_state.get(state, 0) >= cap:
+                hidden[column] += 1
+                continue
+            per_state[state] = per_state.get(state, 0) + 1
+        cards[column].append(job)
     return Board(columns=list(COLUMNS.values()), cards=cards, hidden=hidden)
