@@ -1,5 +1,7 @@
 {% load agira_filters %}
-{% comment %}One board card. Expects `job` (with .board_state set by build_board).{% endcomment %}
+{% comment %}One board card. Expects `job` (with .board_state and .board_reason set by build_board).
+`board_reason` is set for cards in the shared "Überprüfen" column and names why
+a human has to look at it.{% endcomment %}
 <div class="cqb-card {% if job.is_review %}kind-review{% elif job.is_epic_node %}kind-epic{% else %}kind-coding{% endif %}"
      onclick="window.location='{% url 'claude-queue-job-detail' job.id %}'">
     <div class="d-flex justify-content-between align-items-start gap-1">
@@ -18,6 +20,9 @@
             {% include 'partials/claude_queue_job_actions.html' with on_board=True %}
         </div>
     </div>
+    {% if job.board_reason %}
+    <div class="mt-1"><span class="badge {{ job.board_reason.css }}" title="{{ job.board_reason.hint }}"><i class="bi {{ job.board_reason.icon }}"></i> {{ job.board_reason.label }}</span></div>
+    {% endif %}
     <div class="cqb-title mt-1">{% if job.parent_job_id %}<span class="text-muted" title="Sub-Eintrag des Epics #{{ job.parent_job.item_id }}">&#8627; </span>{% endif %}{{ job.item.title|truncatechars:70 }}</div>
     <div class="text-muted">Item #{{ job.item_id }} · {{ job.project.name }}</div>
 
