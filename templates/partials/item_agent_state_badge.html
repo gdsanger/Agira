@@ -1,0 +1,5 @@
+{% comment %}
+Agent-state badge of an item (derived from its newest queue job, never stored).
+Context: `item`. Renders nothing when the item has no job or the job needs no badge.
+{% endcomment %}
+{% load agira_filters %}{% with state=item|agent_state %}{% if state %}<a href="{% url 'claude-queue-job-detail' state.job_id %}" class="badge {{ state.css }} text-decoration-none item-agent-state" data-agent-state="{{ state.key }}" title="Agent-Status: {{ state.label }} (Queue-Job #{{ state.job_id }})" onclick="event.stopPropagation();"><i class="bi {{ state.icon }}"></i> {{ state.label }}</a>{% endif %}{% endwith %}

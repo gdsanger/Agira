@@ -180,6 +180,7 @@
         <span id="field-feedback-title" class="d-block small mb-1"></span>
         <div class="item-detail-meta d-flex align-items-center flex-wrap gap-2">
             <span class="badge bg-secondary">{{ item.get_status_display }}</span>
+            {% include "partials/item_agent_state_badge.html" %}
             <span class="text-muted small">{{ item.type.name }}</span>
         </div>
     </div>

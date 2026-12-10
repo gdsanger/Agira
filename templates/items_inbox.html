@@ -46,6 +46,7 @@
                     <a href="{% url 'item-detail' item.id %}">
                         <strong>{{ item.title }}</strong>
                     </a>
+                    {% include "partials/item_agent_state_badge.html" %}
                 </td>
                 <td>
                     <span class="badge bg-secondary">{{ item.type.name }}</span>
