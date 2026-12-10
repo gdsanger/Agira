@@ -1414,6 +1414,7 @@ def item_detail(request, item_id):
             or (item.status == ItemStatus.INBOX and item.qualified_at is not None)
         ),
         'qualification_summary_html': _render_markdown_safe(item.qualification_summary),
+        'lifecycle_findings': item.lifecycle_findings.filter(resolved_at__isnull=True),
     }
     return render(request, 'item_detail.html', context)
 

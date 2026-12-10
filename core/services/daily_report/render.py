@@ -129,6 +129,19 @@ def build_context(report: DailyReport) -> dict:
         ],
         'responsibles_total': sum(p.total for p in report.responsibles),
         'trend': trend_rows,
+        'watchdog': [
+            {
+                'rule': label,
+                'findings': [
+                    {
+                        'id': f.item_id, 'title': f.title, 'url': f.url,
+                        'since': _fmt_dt(f.since), 'recommendation': f.recommendation,
+                    }
+                    for f in findings
+                ],
+            }
+            for label, findings in report.watchdog_findings
+        ],
         'notes': _notes(report),
     }
 
@@ -202,6 +215,16 @@ def render_text(report: DailyReport) -> str:
             [[r['day'], r['new'], r['closed'], r['open'], *r['counts'], r['source']] for r in ctx['trend']],
         ),
     ]
+    if ctx['watchdog']:
+        out += ['', '7. Watchdog-Befunde']
+        for group in ctx['watchdog']:
+            out += ['', f"   {group['rule']} ({len(group['findings'])})"]
+            for f in group['findings']:
+                out += [
+                    f"  #{f['id']}  {f['title']}  seit {f['since']}",
+                    f"      {f['url']}",
+                    f"      Empfehlung: {f['recommendation']}",
+                ]
     if ctx['notes']:
         out += ['', 'Hinweise:'] + [f"  - {n}" for n in ctx['notes']]
     return '\n'.join(out) + '\n'

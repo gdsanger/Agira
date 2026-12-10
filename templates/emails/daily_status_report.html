@@ -150,6 +150,22 @@
     </tr></table>
   </td></tr>
 
+  {% if watchdog %}
+  {# 7. Watchdog-Befunde #}
+  <tr><td style="padding:20px 20px 0 20px;">
+    <div style="font-size:16px;font-weight:bold;padding-bottom:6px;border-bottom:2px solid #1f3a5f;">7. Watchdog-Befunde</div>
+    {% for group in watchdog %}
+    <div style="font-size:13px;font-weight:bold;padding-top:10px;">{{ group.rule }} ({{ group.findings|length }})</div>
+    <table role="presentation" width="100%" cellpadding="3" cellspacing="0" border="0" style="font-size:12px;margin-top:4px;">
+      <tr bgcolor="#f1f3f5"><th align="left">Item</th><th align="left">Offen seit</th><th align="left">Empfehlung</th></tr>
+      {% for f in group.findings %}
+      <tr><td style="border-bottom:1px solid #eeeeee;"><a href="{{ f.url }}" style="color:#1f3a5f;">#{{ f.id }}</a> {{ f.title }}</td><td style="border-bottom:1px solid #eeeeee;white-space:nowrap;">{{ f.since }}</td><td style="border-bottom:1px solid #eeeeee;">{{ f.recommendation }}</td></tr>
+      {% endfor %}
+    </table>
+    {% endfor %}
+  </td></tr>
+  {% endif %}
+
   {% if notes %}
   <tr><td style="padding:20px 20px 0 20px;">
     <table role="presentation" width="100%" cellpadding="8" cellspacing="0" border="0" bgcolor="#fff8e1" style="font-size:12px;border:1px solid #ffe08a;">
