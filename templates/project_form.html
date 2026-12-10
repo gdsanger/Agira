@@ -87,6 +87,20 @@
                                    placeholder="main">
                             <div class="form-text">Basis für Claude-Queue-Branches und PRs (z. B. <code>main</code> oder <code>master</code>).</div>
                         </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="auto_triage" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="auto_triage"
+                                       name="auto_triage"
+                                       value="1"
+                                       {% if project and project.auto_triage %}checked{% endif %}>
+                                <label class="form-check-label" for="auto_triage">Neue Inbox-Items automatisch triagieren</label>
+                            </div>
+                            <div class="form-text">Ein read-only Agent-Lauf bewertet unbewertete Inbox-Items gegen Code und Wissensstand (nur mit GitHub-Repository). Nichts wird automatisch geschlossen.</div>
+                        </div>
                     </div>
                 </div>
             </div>

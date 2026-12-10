@@ -30,7 +30,7 @@ hierarchy while pagination and per-row polling stay exactly as they were.
         {% endif %}
         <strong>{{ job.item.title }}</strong>
         <br><small class="text-muted">Item #{{ job.item.id }}</small>
-        <br>{% include 'partials/claude_queue_provider_badge.html' %}
+        <br>{% if job.is_triage %}<span class="badge bg-secondary"><i class="bi bi-funnel"></i> Triage</span> {% endif %}{% include 'partials/claude_queue_provider_badge.html' %}
         {% if job.is_epic_node %}
         {% with chain=job.epic_chain %}
         <small class="text-muted">· {{ chain.done }}/{{ chain.total }} Sub-Issues gemergt</small>

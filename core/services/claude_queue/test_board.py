@@ -234,3 +234,23 @@ class AcknowledgeHintsTests(TestCase):
             r = self.client.get(reverse('claude-queue-jobs'))
         self.assertContains(r, 'Merge hinterlegen')
         self.assertContains(r, 'Hinweise gelesen')
+
+
+class TriageBoardTests(TestCase):
+    def setUp(self):
+        self.project = Project.objects.create(name='P')
+        self.type = ItemType.objects.create(key='bug', name='Bug')
+        self.item = Item.objects.create(
+            title='I', description='d', project=self.project, type=self.type)
+
+    def job(self, **kw):
+        kw.setdefault('status', S.DONE)
+        return ClaudeQueueJob.objects.create(item=self.item, project=self.project, **kw)
+
+    def test_finished_triage_counts_as_done(self):
+        self.assertEqual(b.derive_board_state(self.job(kind='triage')), b.DONE)
+        self.assertEqual(b.derive_board_state(self.job(kind='triage', status=S.QUEUED)), b.QUEUED)
+
+    def test_unclear_triage_needs_a_look(self):
+        job = self.job(kind='triage', completion_uncertain=True)
+        self.assertEqual(b.derive_board_state(job), b.UNCERTAIN)

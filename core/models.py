@@ -478,6 +478,12 @@ class Project(models.Model):
         max_length=255, default='main', blank=True,
         help_text=_('Default branch of the GitHub repository (e.g. main or master).'),
     )
+    # Opt-in for the lifecycle agents: new Inbox items of this project are
+    # assessed automatically by a read-only ``triage`` queue job.
+    auto_triage = models.BooleanField(
+        default=False,
+        help_text=_('Automatically triage new Inbox items with a read-only agent run.'),
+    )
     clients = models.ManyToManyField(Organisation, blank=True, related_name='projects')
     # Which users this project is relevant for (#1248). Deliberately a plain
     # visibility filter, not a permission: it decides what the UserUI *offers*
@@ -2302,6 +2308,7 @@ class ClaudeQueueJobKind(models.TextChoices):
     ISSUE = 'issue', _('Issue run')
     EPIC = 'epic', _('Epic orchestration')
     REVIEW = 'review', _('Review')
+    TRIAGE = 'triage', _('Triage')
 
 
 class ClaudeQueueReviewVerdict(models.TextChoices):
@@ -2417,6 +2424,20 @@ class ClaudeQueueJob(models.Model):
         null=True,
         blank=True,
         help_text=_('When the hints of a passed review were marked as read'),
+    )
+    # --- Read-only assessment result ---------------------------------------- #
+    # Generic fields for read-only assessment runs (currently ``triage``); see
+    # core.services.claude_queue.triage.
+    assessment_result = models.CharField(
+        max_length=30,
+        blank=True,
+        default='',
+        help_text=_('Result of a read-only assessment job (e.g. triage); empty otherwise'),
+    )
+    assessment_report = models.TextField(
+        blank=True,
+        default='',
+        help_text=_('Raw agent answer of a read-only assessment job'),
     )
     parent_job = models.ForeignKey(
         'self',
@@ -2718,6 +2739,11 @@ class ClaudeQueueJob(models.Model):
             and self.review_hints_acknowledged_at is None
             and self.review_hint_count > 0
         )
+
+    @property
+    def is_triage(self):
+        """True if this entry is a read-only triage of an inbox item."""
+        return self.kind == ClaudeQueueJobKind.TRIAGE
 
     @property
     def is_review(self):

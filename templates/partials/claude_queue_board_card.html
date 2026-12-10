@@ -2,12 +2,14 @@
 {% comment %}One board card. Expects `job` (with .board_state and .board_reason set by build_board).
 `board_reason` is set for cards in the shared "Überprüfen" column and names why
 a human has to look at it.{% endcomment %}
-<div class="cqb-card {% if job.is_review %}kind-review{% elif job.is_epic_node %}kind-epic{% else %}kind-coding{% endif %}"
+<div class="cqb-card {% if job.is_review %}kind-review{% elif job.is_triage %}kind-triage{% elif job.is_epic_node %}kind-epic{% else %}kind-coding{% endif %}"
      onclick="window.location='{% url 'claude-queue-job-detail' job.id %}'">
     <div class="d-flex justify-content-between align-items-start gap-1">
         <div>
             {% if job.is_review %}
             <span class="badge" style="background:var(--bs-purple, #6f42c1)"><i class="bi bi-search"></i> Review</span>
+            {% elif job.is_triage %}
+            <span class="badge bg-secondary"><i class="bi bi-funnel"></i> Triage</span>
             {% elif job.is_epic_node %}
             <span class="badge" style="background:var(--bs-teal, #20c997)"><i class="bi bi-diagram-3"></i> Epic</span>
             {% else %}
@@ -43,7 +45,7 @@ a human has to look at it.{% endcomment %}
     {% endif %}
 
     {% if job.board_state == 'uncertain' %}
-    <div class="text-warning" title="{{ job.completion_uncertain_reason }}"><i class="bi bi-question-circle"></i> {% if job.is_review %}Review-Urteil unklar{% else %}{{ job.completion_uncertain_reason|truncatechars:70|default:"Ggf. unvollständig" }}{% endif %}</div>
+    <div class="text-warning" title="{{ job.completion_uncertain_reason }}"><i class="bi bi-question-circle"></i> {% if job.is_review %}Review-Urteil unklar{% elif job.is_triage %}Triage-Antwort unklar{% else %}{{ job.completion_uncertain_reason|truncatechars:70|default:"Ggf. unvollständig" }}{% endif %}</div>
     {% endif %}
 
     {% if job.is_review %}
