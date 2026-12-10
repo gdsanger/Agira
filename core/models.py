@@ -77,6 +77,16 @@ class ApprovalStatus(models.TextChoices):
     INFO = 'Info', _('Info')
 
 
+class ItemQualificationResult(models.TextChoices):
+    """Outcome of the agent triage of an Inbox item."""
+    READY = 'ready', _('Bereit')
+    QUESTIONS = 'questions', _('Fragen offen')
+    SOLVED = 'solved', _('Bereits gelöst')
+    DUPLICATE = 'duplicate', _('Dublette')
+    NOT_SENSIBLE = 'not_sensible', _('Nicht sinnvoll')
+    UNCLEAR = 'unclear', _('Bewertung unklar')
+
+
 class ItemStatus(models.TextChoices):
     INBOX = 'Inbox', _('📥 Inbox')
     BACKLOG = 'Backlog', _('📋 Backlog')
@@ -927,6 +937,19 @@ class Item(models.Model):
     solution_release = models.ForeignKey(Release, on_delete=models.SET_NULL, null=True, blank=True, related_name='items')
     changes = models.ManyToManyField(Change, blank=True, related_name='items')
     intern = models.BooleanField(default=False)
+    # Triage marker: empty ``qualified_at`` = not assessed yet.
+    qualified_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=_('When the item was last triaged; empty = not assessed yet'),
+    )
+    qualification_result = models.CharField(
+        max_length=20, blank=True, choices=ItemQualificationResult.choices,
+        help_text=_('Outcome of the last triage'),
+    )
+    qualification_summary = models.TextField(
+        blank=True,
+        help_text=_('Short rationale and recommendation of the triage agent (Markdown)'),
+    )
     suggested_model = models.CharField(
         max_length=20,
         choices=AGENT_MODEL_CHOICES,

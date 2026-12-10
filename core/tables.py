@@ -213,6 +213,15 @@ class ItemTable(ItemListColumnsMixin, tables.Table):
         attrs={'td': {'class': 'text-center', 'style': 'width: 60px;'}}
     )
 
+    # Triage marker (only shown in the Inbox list, excluded by the other views)
+    triage = tables.Column(
+        verbose_name='Triage',
+        orderable=True,
+        accessor='qualified_at',
+        empty_values=(),
+        attrs={'td': {'class': 'small'}}
+    )
+
     # Actions column (delete button with HTMX)
     actions = tables.Column(
         verbose_name='Actions',
@@ -224,7 +233,7 @@ class ItemTable(ItemListColumnsMixin, tables.Table):
     class Meta:
         model = Item
         template_name = 'django_tables2/bootstrap5.html'
-        fields = ('selection', 'id', 'updated_at', 'title', 'type', 'status', 'project', 'requester', 'responsible', 'suggested_model', 'comments', 'actions')
+        fields = ('selection', 'id', 'updated_at', 'title', 'type', 'status', 'project', 'requester', 'responsible', 'suggested_model', 'triage', 'comments', 'actions')
         sequence = fields
         attrs = {
             'class': 'table table-hover',
@@ -274,6 +283,18 @@ class ItemTable(ItemListColumnsMixin, tables.Table):
         if record.requester:
             return record.requester.username
         return format_html('<span class="text-muted">{}</span>', '—')
+
+    def render_triage(self, record):
+        """
+        Render the triage marker: "nicht bewertet" or the result.
+        """
+        if record.qualified_at is None:
+            return format_html('<span class="badge bg-light text-dark border">{}</span>', 'nicht bewertet')
+        return format_html(
+            '<span class="badge bg-info text-dark" title="{}">{}</span>',
+            record.qualified_at.strftime('%Y-%m-%d %H:%M'),
+            record.get_qualification_result_display() or 'bewertet',
+        )
 
     def render_comments(self, record):
         """

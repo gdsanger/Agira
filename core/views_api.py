@@ -136,6 +136,9 @@ def serialize_item(item):
         'implementation_provider': item.implementation_provider,
         'review_provider': item.review_provider,
         'suggested_model': item.suggested_model,
+        'qualified_at': item.qualified_at.isoformat() if item.qualified_at else None,
+        'qualification_result': item.qualification_result,
+        'qualification_summary': item.qualification_summary,
         'created_at': item.created_at.isoformat() if item.created_at else None,
         'updated_at': item.updated_at.isoformat() if item.updated_at else None,
     }
