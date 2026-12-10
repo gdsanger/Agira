@@ -7,6 +7,8 @@ from core.models import (
     ClaudeQueueJob,
     ClaudeQueueJobAuthMode,
     ClaudeQueueJobStatus,
+    ExternalIssueKind,
+    ExternalIssueMapping,
     Item,
     ItemStatus,
     ItemType,
@@ -16,7 +18,10 @@ from core.models import (
 )
 from core.services.claude_queue.credentials import MissingClaudeCredential
 from core.services.claude_queue.branch import build_branch_name
-from core.services.claude_queue.enqueue import enqueue_item_for_claude
+from core.services.claude_queue.enqueue import (
+    OpenPullRequestExists,
+    enqueue_item_for_claude,
+)
 from core.services.claude_queue.hint import (
     GIT_WORKFLOW_HINT_MARKER,
     ensure_git_workflow_hint,
@@ -253,3 +258,62 @@ class EnqueueAuthTaggingTestCase(TestCase):
         item.refresh_from_db()
         self.assertEqual(item.status, ItemStatus.BACKLOG)
         self.assertFalse(ClaudeQueueJob.objects.filter(item=item).exists())
+
+
+class EnqueueWithOpenPullRequestTestCase(TestCase):
+    """#1466: an open PR blocks re-enqueueing unless explicitly overridden."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='agent2', password='pw12345', email='agent2@example.com',
+        )
+        self.project = Project.objects.create(name='Test Project')
+        self.item_type = ItemType.objects.create(key='bug', name='Bug')
+        self.item = Item.objects.create(
+            title='Fix it', description='d', project=self.project,
+            type=self.item_type, status=ItemStatus.BACKLOG,
+        )
+
+    def _pr(self, state, github_id=1, number=42):
+        return ExternalIssueMapping.objects.create(
+            item=self.item, github_id=github_id, number=number,
+            kind=ExternalIssueKind.PR, state=state,
+            html_url=f'https://github.com/o/r/pull/{number}',
+        )
+
+    def test_open_pr_blocks_enqueue(self):
+        self._pr('open')
+
+        with self.assertRaises(OpenPullRequestExists) as ctx:
+            enqueue_item_for_claude(self.item, actor=self.user)
+
+        self.assertEqual(ctx.exception.number, 42)
+        self.assertIn('#42', str(ctx.exception))
+        self.assertIn('https://github.com/o/r/pull/42', str(ctx.exception))
+        self.assertEqual(ClaudeQueueJob.objects.filter(item=self.item).count(), 0)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.status, ItemStatus.BACKLOG)
+
+    def test_override_enqueues_and_logs_activity(self):
+        from core.models import Activity
+        self._pr('open')
+
+        job, created = enqueue_item_for_claude(
+            self.item, actor=self.user, allow_with_open_pr=True,
+        )
+
+        self.assertTrue(created)
+        self.assertEqual(ClaudeQueueJob.objects.filter(item=self.item).count(), 1)
+        activity = Activity.objects.get(verb='item.claude_enqueued_despite_open_pr')
+        self.assertEqual(activity.actor, self.user)
+        self.assertIn('#42', activity.summary)
+
+    def test_merged_pr_does_not_block(self):
+        self._pr('merged')
+        _, created = enqueue_item_for_claude(self.item, actor=self.user)
+        self.assertTrue(created)
+
+    def test_closed_pr_does_not_block(self):
+        self._pr('closed')
+        _, created = enqueue_item_for_claude(self.item, actor=self.user)
+        self.assertTrue(created)

@@ -202,7 +202,7 @@ def _resolve_implementation_provider(_item: Item, raw: str) -> str:
 
 
 def _resolve_review_provider(_item: Item, raw: str) -> str:
-    """Resolve the review provider; empty = automatic (#1300)."""
+    """Resolve the review provider; empty = default Claude (#1472)."""
     value = (raw or "").strip()
     if value and value not in AgentProvider.values:
         raise FieldUpdateError("Ungültiger Provider.")

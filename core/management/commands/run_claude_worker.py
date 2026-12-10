@@ -102,11 +102,26 @@ from core.services.claude_queue.credentials import (
 from core.services.claude_queue.providers import DEFAULT_PROVIDER, get_provider
 from core.services.claude_queue.providers.base import save_progress
 from core.services.claude_queue.providers.claude import ALLOWED_TOOLS  # noqa: F401
+from core.services.claude_queue.prompt_context import (
+    build_clarifications_section,
+    build_open_questions_section,
+)
 from core.services.claude_queue.epic import can_start, sub_issue_position
 from core.services.claude_queue.review_apply import apply_review_result
 from core.services.claude_queue.review import (
     build_review_prompt,
     parse_review_verdict,
+)
+from core.services.claude_queue.readiness import (
+    apply_readiness_result,
+    build_readiness_prompt,
+    parse_readiness_verdict,
+)
+from core.services.claude_queue.triage import (
+    apply_triage_result,
+    build_triage_prompt,
+    build_triage_rag_context,
+    parse_triage_verdict,
 )
 
 logger = logging.getLogger(__name__)
@@ -486,6 +501,12 @@ class Command(BaseCommand):
         if job.is_review:
             self.process_review_job(job, timeout, idle_timeout)
             return
+        if job.is_triage:
+            self.process_triage_job(job, timeout, idle_timeout)
+            return
+        if job.is_readiness:
+            self.process_readiness_job(job, timeout, idle_timeout)
+            return
         if job.kind != ClaudeQueueJobKind.ISSUE:
             # An outdated worker must not run an unknown kind as an issue run.
             self._fail_job(
@@ -651,6 +672,179 @@ class Command(BaseCommand):
         job.transition_to(ClaudeQueueJobStatus.DONE)
         self.stdout.write(self.style.SUCCESS(
             f"Review job #{job.pk} done: {verdict.verdict}"
+        ))
+
+    def process_triage_job(self, job, timeout, idle_timeout=DEFAULT_IDLE_TIMEOUT_SECONDS):
+        """Triage ``job.item`` read-only against the project's trunk.
+
+        Checks out the default branch (``get_default_branch``) in the shared
+        repo lane and runs Claude with read-only tools — no branch, commit,
+        push or PR. The raw answer and its result are stored on the job and
+        then applied to the item (marker, comment, open questions).
+        """
+        try:
+            self._check_credential(job)
+        except (MissingClaudeCredential, MissingOpenAICredential) as exc:
+            self._fail_job(job, error=str(exc))
+            self.stdout.write(self.style.ERROR(
+                f"Triage job #{job.pk} failed: missing {self.provider.name} credential"
+            ))
+            return
+
+        item = job.item
+        try:
+            repo_dir = self._prepare_checkout(job)
+            self._write_trust_settings(repo_dir, review=True)
+            self._triage_prompt = build_triage_prompt(
+                item, build_triage_rag_context(item, user=job.auth_user),
+            )
+            result = self._run_cli_with_auth(job, repo_dir, timeout, idle_timeout, None)
+        except _SubscriptionLimitWait as wait:
+            self._park_for_limit(job, wait)
+            return
+        except subprocess.TimeoutExpired:
+            self._fail_job(
+                job, error=f"Job exceeded the {timeout}s timeout and was terminated."
+            )
+            self.stdout.write(self.style.ERROR(
+                f"Triage job #{job.pk} timed out after {timeout}s"
+            ))
+            return
+        except Exception as exc:  # noqa: BLE001 — any setup/launch failure is a job failure
+            logger.exception("Failed to run triage for job #%s", job.pk)
+            self._fail_job(job, error=f"Worker error: {exc}")
+            self.stdout.write(self.style.ERROR(f"Triage job #{job.pk} failed: {exc}"))
+            return
+        finally:
+            self._triage_prompt = None
+
+        if self._is_auth_error(result):
+            self._fail_job(job, error=self._auth_error_message(result, job))
+            self.stdout.write(self.style.ERROR(
+                f"Triage job #{job.pk} failed: authentication problem"
+            ))
+            return
+
+        if result.get('is_error') or result.get('returncode', 0) != 0:
+            detail = (
+                result.get('result_text')
+                or result.get('stderr')
+                or f"{self._agent_label()} exited with status {result.get('returncode')}."
+            ).strip()
+            self._fail_job(job, error=detail or f"{self._agent_label()} reported an error.")
+            self.stdout.write(self.style.ERROR(f"Triage job #{job.pk} failed"))
+            return
+
+        if not result.get('saw_result'):
+            self._fail_job(
+                job, error=f"{self._agent_label()} exited without emitting a final result event."
+            )
+            self.stdout.write(self.style.ERROR(
+                f"Triage job #{job.pk} failed (no result event)"
+            ))
+            return
+
+        raw = self.provider.review_raw_answer(job, result)
+        verdict = parse_triage_verdict(raw)
+        job.assessment_report = raw
+        job.assessment_result = verdict.result
+        job.save(update_fields=['assessment_report', 'assessment_result'])
+        try:
+            apply_triage_result(job)
+        except Exception:  # noqa: BLE001 — the answer stays stored; a human takes over
+            logger.exception("Failed to apply triage result for job #%s", job.pk)
+            job.completion_uncertain = True
+            job.completion_uncertain_reason = "Triage-Ergebnis konnte nicht angewendet werden"
+            job.save(update_fields=['completion_uncertain', 'completion_uncertain_reason'])
+        job.transition_to(ClaudeQueueJobStatus.DONE)
+        self.stdout.write(self.style.SUCCESS(
+            f"Triage job #{job.pk} done: {verdict.result}"
+        ))
+
+    def process_readiness_job(self, job, timeout, idle_timeout=DEFAULT_IDLE_TIMEOUT_SECONDS):
+        """Check ``job.item`` for readiness read-only against the project's trunk.
+
+        Checks out the default branch (``get_default_branch``) in the shared
+        repo lane and runs Claude with read-only tools — no branch, commit,
+        push or PR. The raw answer and its result are stored on the job and
+        then applied to the item (marker, comment, open questions, and with
+        ``auto_implement_ready`` the implementation job).
+        """
+        try:
+            self._check_credential(job)
+        except (MissingClaudeCredential, MissingOpenAICredential) as exc:
+            self._fail_job(job, error=str(exc))
+            self.stdout.write(self.style.ERROR(
+                f"Readiness job #{job.pk} failed: missing {self.provider.name} credential"
+            ))
+            return
+
+        item = job.item
+        try:
+            repo_dir = self._prepare_checkout(job)
+            self._write_trust_settings(repo_dir, review=True)
+            self._readiness_prompt = build_readiness_prompt(item)
+            result = self._run_cli_with_auth(job, repo_dir, timeout, idle_timeout, None)
+        except _SubscriptionLimitWait as wait:
+            self._park_for_limit(job, wait)
+            return
+        except subprocess.TimeoutExpired:
+            self._fail_job(
+                job, error=f"Job exceeded the {timeout}s timeout and was terminated."
+            )
+            self.stdout.write(self.style.ERROR(
+                f"Readiness job #{job.pk} timed out after {timeout}s"
+            ))
+            return
+        except Exception as exc:  # noqa: BLE001 — any setup/launch failure is a job failure
+            logger.exception("Failed to run readiness for job #%s", job.pk)
+            self._fail_job(job, error=f"Worker error: {exc}")
+            self.stdout.write(self.style.ERROR(f"Readiness job #{job.pk} failed: {exc}"))
+            return
+        finally:
+            self._readiness_prompt = None
+
+        if self._is_auth_error(result):
+            self._fail_job(job, error=self._auth_error_message(result, job))
+            self.stdout.write(self.style.ERROR(
+                f"Readiness job #{job.pk} failed: authentication problem"
+            ))
+            return
+
+        if result.get('is_error') or result.get('returncode', 0) != 0:
+            detail = (
+                result.get('result_text')
+                or result.get('stderr')
+                or f"{self._agent_label()} exited with status {result.get('returncode')}."
+            ).strip()
+            self._fail_job(job, error=detail or f"{self._agent_label()} reported an error.")
+            self.stdout.write(self.style.ERROR(f"Readiness job #{job.pk} failed"))
+            return
+
+        if not result.get('saw_result'):
+            self._fail_job(
+                job, error=f"{self._agent_label()} exited without emitting a final result event."
+            )
+            self.stdout.write(self.style.ERROR(
+                f"Readiness job #{job.pk} failed (no result event)"
+            ))
+            return
+
+        raw = self.provider.review_raw_answer(job, result)
+        verdict = parse_readiness_verdict(raw)
+        job.assessment_report = raw
+        job.assessment_result = verdict.result
+        job.save(update_fields=['assessment_report', 'assessment_result'])
+        try:
+            apply_readiness_result(job)
+        except Exception:  # noqa: BLE001 — the answer stays stored; a human takes over
+            logger.exception("Failed to apply readiness result for job #%s", job.pk)
+            job.completion_uncertain = True
+            job.completion_uncertain_reason = "Readiness-Ergebnis konnte nicht angewendet werden"
+            job.save(update_fields=['completion_uncertain', 'completion_uncertain_reason'])
+        job.transition_to(ClaudeQueueJobStatus.DONE)
+        self.stdout.write(self.style.SUCCESS(
+            f"Readiness job #{job.pk} done: {verdict.result}"
         ))
 
     def _pr_checks_summary(self, job, repo_dir, pr):
@@ -1724,6 +1918,10 @@ class Command(BaseCommand):
         """The prompt text for ``job`` (fed to the CLI via stdin, see ``_run_cli``)."""
         if job.is_review:
             return self._review_prompt
+        if job.is_triage:
+            return self._triage_prompt
+        if job.is_readiness:
+            return self._readiness_prompt
         return self._build_prompt(job.item)
 
     def _build_claude_args(self, job):
@@ -1874,6 +2072,12 @@ class Command(BaseCommand):
             parts += [item.description, '']
         if item.solution_description:
             parts += ['## Expected solution', item.solution_description, '']
+        for section in (
+            build_clarifications_section(item),
+            build_open_questions_section(item),
+        ):
+            if section:
+                parts += [section, '']
         parts.append(
             "Implement the change in this repository. Make focused edits and "
             "commit them to the current branch with git. Do not push."
@@ -1992,7 +2196,8 @@ class Command(BaseCommand):
             # Already terminal (e.g. cancelled meanwhile) — just persist the note.
             job.save(update_fields=['error_text'])
         self._release_item(job)
-        if job.item.parent_id is not None and not job.is_epic_node and not job.is_review:
+        if job.item.parent_id is not None and not job.is_epic_node and not job.is_review and not job.is_triage \
+                and not job.is_readiness:
             # A failed layer halts its chain on its own (the epic node reads
             # the sub-entry's status); this makes the stop visible on the epic.
             self._block_epic(

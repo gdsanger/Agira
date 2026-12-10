@@ -165,6 +165,26 @@
     </ol>
 </nav>
 
+{% if messages %}
+{% for message in messages %}
+<div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+</div>
+{% endfor %}
+{% endif %}
+
+{% if lifecycle_findings %}
+<div class="alert alert-warning" role="alert" id="watchdog-findings">
+    <strong>Watchdog</strong>
+    <ul class="mb-0">
+        {% for finding in lifecycle_findings %}
+        <li>{{ finding.summary }} <em>Empfehlung: {{ finding.recommendation }}</em> <small class="text-muted">(seit {{ finding.first_seen_at|date:"d.m.Y" }})</small></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
 <div class="page-header item-detail-header d-flex justify-content-between align-items-start flex-wrap gap-2">
     <div class="item-detail-title-block">
         <input type="text"
@@ -180,7 +200,25 @@
         <span id="field-feedback-title" class="d-block small mb-1"></span>
         <div class="item-detail-meta d-flex align-items-center flex-wrap gap-2">
             <span class="badge bg-secondary">{{ item.get_status_display }}</span>
+            {% include "partials/item_agent_state_badge.html" %}
             <span class="text-muted small">{{ item.type.name }}</span>
+            {% if item.qualified_at %}
+            <button type="button" class="badge bg-info text-dark border-0" data-bs-toggle="collapse"
+                    data-bs-target="#qualificationSummary" aria-expanded="false" aria-controls="qualificationSummary"
+                    title="Triage-Begründung ein-/ausklappen">
+                Triage: {{ item.get_qualification_result_display|default:"bewertet" }} · {{ item.qualified_at|date:"Y-m-d H:i" }}
+            </button>
+            {% elif item.status == 'Inbox' %}
+            <span class="badge bg-light text-dark border">Triage: nicht bewertet</span>
+            {% endif %}
+            {% if item.readiness_checked_at %}
+            <span class="badge {% if item.readiness_result == 'ready' %}bg-success{% elif item.readiness_result == 'questions' %}bg-warning text-dark{% else %}bg-secondary{% endif %}"
+                  title="Readiness-Prüfung gegen den Code">
+                Readiness: {{ item.get_readiness_result_display|default:"geprüft" }} · {{ item.readiness_checked_at|date:"Y-m-d H:i" }}
+            </span>
+            {% elif item.status == 'Backlog' %}
+            <span class="badge bg-light text-dark border">Readiness: nicht geprüft</span>
+            {% endif %}
         </div>
     </div>
 
@@ -189,6 +227,15 @@
         <a href="{% url 'item-edit' item.id %}" class="btn btn-primary btn-sm d-none d-md-inline-flex align-items-center gap-1">
             <i class="bi bi-pencil"></i> Edit
         </a>
+        {% if can_requalify %}
+        <form method="post" action="{% url 'item-requalify' item.id %}" class="d-inline"
+              onsubmit="return confirm('Triage zurücksetzen und das Item neu bewerten lassen?');">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline-info btn-sm d-inline-flex align-items-center gap-1">
+                <i class="bi bi-arrow-repeat"></i> Neu bewerten
+            </button>
+        </form>
+        {% endif %}
         <button type="button" class="btn btn-outline-secondary btn-sm d-none d-md-inline-flex align-items-center gap-1" onclick="sendStatusUpdate({{ item.id }})">
             <i class="bi bi-send"></i> Send status update
         </button>
@@ -335,6 +382,19 @@
         <path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/>
     </svg>
     <strong>Achtung: Incoming-Projekt!</strong> Dieses Item befindet sich im Projekt "Incoming" und muss in das richtige Projekt verschoben werden, bevor es bearbeitet werden kann.
+</div>
+{% endif %}
+
+{% if item.qualified_at %}
+<div class="collapse mb-3" id="qualificationSummary">
+    <div class="card card-body">
+        <h6 class="mb-2">Triage: {{ item.get_qualification_result_display|default:"bewertet" }}</h6>
+        {% if qualification_summary_html %}
+        <div class="markdown-content">{{ qualification_summary_html }}</div>
+        {% else %}
+        <span class="text-muted small">Keine Begründung hinterlegt.</span>
+        {% endif %}
+    </div>
 </div>
 {% endif %}
 
@@ -913,12 +973,12 @@
                                     hx-trigger="change"
                                     hx-target="#field-feedback-review_provider"
                                     hx-swap="innerHTML">
-                                <option value="" {% if not item.review_provider %}selected{% endif %}>Automatik (aktuell: {{ effective_review_provider_label }})</option>
+                                <option value="" {% if not item.review_provider %}selected{% endif %}>Standard (Claude)</option>
                                 {% for value, display in agent_provider_choices %}
                                 <option value="{{ value }}" {% if item.review_provider == value %}selected{% endif %}>{{ display }}</option>
                                 {% endfor %}
                             </select>
-                            <div class="form-text">Automatik = der jeweils andere Provider als bei der Umsetzung.</div>
+                            <div class="form-text">Standard = Claude. OpenAI nur per bewusster Auswahl.</div>
                             <div id="field-feedback-review_provider" class="mt-1"></div>
                         </div>
                         <div class="mb-3">
@@ -1657,11 +1717,11 @@
     // instead of a single run (#1079) — the wording says which one you get.
     const AGENT_LABELS = {claude: 'Claude Code', openai: 'OpenAI Codex'};
 
-    function postProvider(url, provider) {
+    function postProvider(url, provider, extra) {
         return fetch(url, {
             method: 'POST',
             headers: {'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value},
-            body: new URLSearchParams({provider: provider}),
+            body: new URLSearchParams(Object.assign({provider: provider}, extra || {})),
         }).then(response => response.json());
     }
 
@@ -1675,23 +1735,36 @@
         const confirmText = 'Umsetzung durch ' + agent + ' starten? Das Item wird auf "Working" gesetzt und ein Job eingereiht.';
         {% endif %}
         if (confirm(confirmText)) {
-            postProvider('{% url 'item-claude-enqueue' item.id %}', provider)
-            .then(data => {
-                if (data.success) {
-                    showToast('success', data.message || 'An ' + agent + ' übergeben.');
-                    if (!data.no_change) {
-                        setTimeout(() => {
-                            window.location.reload();
-                        }, 1000);
-                    }
-                } else {
-                    showToast('error', data.error || 'Übergabe an ' + agent + ' fehlgeschlagen.');
-                }
-            })
-            .catch(error => {
-                showToast('error', 'Ein Fehler ist beim Übergeben an ' + agent + ' aufgetreten.');
-            });
+            submitEnqueue(provider, {});
         }
+    }
+
+    function submitEnqueue(provider, extra) {
+        const agent = AGENT_LABELS[provider];
+        postProvider('{% url 'item-claude-enqueue' item.id %}', provider, extra)
+        .then(data => {
+            if (!data.success && data.open_pr) {
+                // Open PR (#1466): show the hint, let the user override explicitly.
+                showToast('error', data.error);
+                if (confirm(data.error + '\n\nTrotzdem einreihen?')) {
+                    submitEnqueue(provider, {allow_with_open_pr: '1'});
+                }
+                return;
+            }
+            if (data.success) {
+                showToast('success', data.message || 'An ' + agent + ' übergeben.');
+                if (!data.no_change) {
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1000);
+                }
+            } else {
+                showToast('error', data.error || 'Übergabe an ' + agent + ' fehlgeschlagen.');
+            }
+        })
+        .catch(error => {
+            showToast('error', 'Ein Fehler ist beim Übergeben an ' + agent + ' aufgetreten.');
+        });
     }
 
     // Review durch Claude/OpenAI: enqueues a read-only review job (#1287, #1300).

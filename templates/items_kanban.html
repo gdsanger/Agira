@@ -83,6 +83,7 @@
             {% for item in items_by_status|lookup:status %}
             <div class="kanban-card" draggable="true" data-item-id="{{ item.id }}" data-status="{{ status }}">
                 <div class="kanban-card-title">{{ item.title }}</div>
+                <div class="mb-1">{% include "partials/item_agent_state_badge.html" %}</div>
                 <div class="kanban-card-meta">
                     <div class="kanban-card-meta-row">
                         <i class="bi bi-tag"></i>

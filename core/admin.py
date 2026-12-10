@@ -12,7 +12,7 @@ from .models import (
     ExternalIssueKind, MailTemplate, OrganisationEmbedProject,
     IssueOpenQuestion, IssueStandardAnswer, GlobalSettings, SystemSetting,
     IssueBlueprintCategory, IssueBlueprint,
-    ClaudeQueueJob
+    ClaudeQueueJob, LifecycleFinding
 )
 from core.services.github.service import GitHubService
 from core.services.integrations.base import IntegrationError
@@ -275,7 +275,7 @@ class ItemAdmin(admin.ModelAdmin):
     list_filter = ['project', 'status', 'type']
     search_fields = ['title', 'description']
     autocomplete_fields = ['project', 'parent', 'type', 'organisation', 'requester', 'assigned_to', 'solution_release']
-    readonly_fields = ['created_at', 'updated_at']
+    readonly_fields = ['created_at', 'updated_at', 'qualified_at', 'qualification_result', 'qualification_summary']
     inlines = [ExternalIssueMappingInline, ItemCommentInline, IssueOpenQuestionInline]
     actions = ['create_github_issue']
     
@@ -285,6 +285,7 @@ class ItemAdmin(admin.ModelAdmin):
         ('Relationships', {'fields': ('parent', 'epic_order', 'nodes', 'changes')}),
         ('Assignment', {'fields': ('organisation', 'requester', 'assigned_to', 'solution_release')}),
         ('Agent', {'fields': ('implementation_provider', 'review_provider')}),
+        ('Triage', {'fields': ('qualified_at', 'qualification_result', 'qualification_summary')}),
         ('Metadata', {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),
     )
     
@@ -485,6 +486,14 @@ class ItemStatusChangeAdmin(admin.ModelAdmin):
     search_fields = ['item__title', 'item__id']
     raw_id_fields = ['item', 'changed_by']
     date_hierarchy = 'changed_at'
+
+
+@admin.register(LifecycleFinding)
+class LifecycleFindingAdmin(admin.ModelAdmin):
+    list_display = ['item', 'rule', 'source', 'first_seen_at', 'last_seen_at', 'resolved_at']
+    list_filter = ['rule', 'source', 'resolved_at']
+    search_fields = ['item__title', 'item__id', 'summary']
+    raw_id_fields = ['item', 'comment']
 
 
 @admin.register(ItemStatusSnapshot)

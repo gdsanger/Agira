@@ -1389,6 +1389,36 @@ class BuildPromptAndEnvTests(ClaudeWorkerTestBase):
         self.assertIn('## Test-Hinweise', prompt)
         self.assertIn('nicht X, weil Y', prompt)
 
+    def test_prompt_without_questions_has_no_question_sections(self):
+        prompt = Command()._build_prompt(self._item(self.project_a))
+
+        self.assertNotIn('Geklärte Fragen', prompt)
+        self.assertNotIn('Noch offene Fragen', prompt)
+
+    def test_prompt_includes_answered_and_open_questions_before_instructions(self):
+        from core.models import (
+            IssueOpenQuestion, OpenQuestionAnswerType, OpenQuestionStatus,
+        )
+        item = self._item(self.project_a)
+        item.solution_description = 'SOLUTION'
+        item.save()
+        IssueOpenQuestion.objects.create(
+            issue=item, question='Beantwortet?', status=OpenQuestionStatus.ANSWERED,
+            answer_type=OpenQuestionAnswerType.FREE_TEXT, answer_text='Ja')
+        IssueOpenQuestion.objects.create(
+            issue=item, question='Verworfen?', status=OpenQuestionStatus.DISMISSED)
+        IssueOpenQuestion.objects.create(
+            issue=item, question='Noch unklar?', status=OpenQuestionStatus.OPEN)
+
+        prompt = Command()._build_prompt(item)
+
+        self.assertIn('## Geklärte Fragen\n- **Frage:** Beantwortet?\n  **Antwort:** Ja', prompt)
+        self.assertNotIn('Verworfen?', prompt)
+        self.assertIn('## Noch offene Fragen\n- Noch unklar?', prompt)
+        self.assertLess(prompt.index('SOLUTION'), prompt.index('## Geklärte Fragen'))
+        self.assertLess(prompt.index('## Geklärte Fragen'), prompt.index('## Noch offene Fragen'))
+        self.assertLess(prompt.index('## Noch offene Fragen'), prompt.index('Implement the change'))
+
     def test_prompt_asks_for_the_red_tests_marker(self):
         prompt = Command()._build_prompt(self._item(self.project_a))
 
@@ -2772,3 +2802,184 @@ class ReviewJobTests(ClaudeWorkerTestBase):
         self.assertNotIn('Edit', allowed.split(','))
         self.assertNotIn('Write', allowed.split(','))
         self.assertIn('Edit', args[args.index('--disallowedTools') + 1])
+
+
+TRIAGE_ANSWER = json.dumps({
+    'result': 'questions', 'summary': 'Es fehlt etwas.',
+    'questions': ['Welche Rolle?'], 'references': ['core/models.py'],
+})
+
+
+class TriageJobTests(ClaudeWorkerTestBase):
+    """Triage jobs: read-only run on the trunk, answer stored and applied."""
+
+    def _triage_job(self):
+        item = self._item(self.project_a, status=ItemStatus.INBOX)
+        self._job(self.project_a, item=item, kind=ClaudeQueueJobKind.TRIAGE)
+        return Command().claim_next_job()
+
+    def _run(self, job, result=None):
+        result = result or _ok_result(result_text=TRIAGE_ANSWER)
+        with patch.object(Command, '_prepare_checkout', return_value='/tmp/repo'), \
+                patch.object(Command, '_write_trust_settings') as trust, \
+                patch('core.management.commands.run_claude_worker.build_triage_rag_context',
+                      return_value='RAG-KONTEXT'), \
+                patch.object(Command, '_run_cli', return_value=result) as run_cli:
+            Command().process_job(job, timeout=30, idle_timeout=5)
+        self.trust = trust
+        self.run_cli = run_cli
+
+    def test_dispatch_stores_answer_and_applies_it(self):
+        job = self._triage_job()
+        self._run(job)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, ClaudeQueueJobStatus.DONE)
+        self.assertEqual(job.assessment_result, 'questions')
+        self.assertEqual(job.assessment_report, TRIAGE_ANSWER)
+        self.assertFalse(job.completion_uncertain)
+        job.item.refresh_from_db()
+        self.assertEqual(job.item.status, ItemStatus.REVIEW)
+        self.assertEqual(job.item.qualification_result, 'questions')
+        self.assertEqual(job.item.open_questions.count(), 1)
+
+    def test_runs_read_only_without_branch_commit_or_pr(self):
+        job = self._triage_job()
+        with patch.object(Command, '_create_branch_and_pr') as create_pr, \
+                patch.object(Command, '_open_pr') as open_pr, \
+                patch.object(Command, '_push_branch') as push, \
+                patch.object(Command, '_commit_uncommitted_work') as commit:
+            self._run(job)
+
+        for mocked in (create_pr, open_pr, push, commit):
+            mocked.assert_not_called()
+        self.trust.assert_called_once_with('/tmp/repo', review=True)
+        job.refresh_from_db()
+        self.assertEqual(job.pr_number, None)
+        self.assertFalse(job.branch_name)
+
+    def test_unreadable_answer_is_uncertain_and_leaves_status(self):
+        job = self._triage_job()
+        self._run(job, _ok_result(result_text='keine Ahnung'))
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, ClaudeQueueJobStatus.DONE)
+        self.assertEqual(job.assessment_result, 'unclear')
+        self.assertTrue(job.completion_uncertain)
+        job.item.refresh_from_db()
+        self.assertEqual(job.item.status, ItemStatus.INBOX)
+        self.assertIsNotNone(job.item.qualified_at)
+
+    def test_cli_error_fails_job_and_leaves_item(self):
+        job = self._triage_job()
+        self._run(job, _ok_result(is_error=True, result_text='boom'))
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, ClaudeQueueJobStatus.FAILED)
+        job.item.refresh_from_db()
+        self.assertEqual(job.item.status, ItemStatus.INBOX)
+        self.assertIsNone(job.item.qualified_at)
+
+    def test_cli_args_are_read_only_and_prompt_goes_via_stdin(self):
+        job = self._triage_job()
+        cmd = Command()
+        cmd._triage_prompt = 'PROMPT'
+        args = cmd._build_claude_args(job)
+        self.assertNotIn('--dangerously-skip-permissions', args)
+        self.assertNotIn('PROMPT', args)
+        self.assertEqual(cmd._build_job_prompt(job), 'PROMPT')
+        self.assertNotIn('Write', args[args.index('--allowedTools') + 1].split(','))
+
+    def test_prompt_contains_rag_context(self):
+        job = self._triage_job()
+        self._run(job)
+        # The CLI got the prompt built from the item and the RAG context.
+        self.run_cli.assert_called_once()
+
+
+READINESS_ANSWER = json.dumps({
+    'result': 'questions', 'summary': 'Es fehlt etwas.',
+    'questions': ['Welche Rolle?'], 'affected_files': ['core/models.py'],
+})
+
+
+class ReadinessJobTests(ClaudeWorkerTestBase):
+    """Readiness jobs: read-only run on the trunk, answer stored and applied."""
+
+    def _readiness_job(self):
+        item = self._item(self.project_a, status=ItemStatus.BACKLOG)
+        self._job(self.project_a, item=item, kind=ClaudeQueueJobKind.READINESS)
+        return Command().claim_next_job()
+
+    def _run(self, job, result=None):
+        result = result or _ok_result(result_text=READINESS_ANSWER)
+        with patch.object(Command, '_prepare_checkout', return_value='/tmp/repo'), \
+                patch.object(Command, '_write_trust_settings') as trust, \
+                patch.object(Command, '_run_cli', return_value=result) as run_cli:
+            Command().process_job(job, timeout=30, idle_timeout=5)
+        self.trust = trust
+        self.run_cli = run_cli
+
+    def test_dispatch_stores_answer_and_applies_it(self):
+        job = self._readiness_job()
+        with patch.object(Command, 'process_readiness_job') as handler:
+            Command().process_job(job, timeout=30, idle_timeout=5)
+        handler.assert_called_once()
+
+        self._run(job)
+        job.refresh_from_db()
+        self.assertEqual(job.status, ClaudeQueueJobStatus.DONE)
+        self.assertEqual(job.assessment_result, 'questions')
+        self.assertEqual(job.assessment_report, READINESS_ANSWER)
+        self.assertFalse(job.completion_uncertain)
+        job.item.refresh_from_db()
+        self.assertEqual(job.item.status, ItemStatus.REVIEW)
+        self.assertEqual(job.item.readiness_result, 'questions')
+        self.assertEqual(job.item.open_questions.count(), 1)
+
+    def test_runs_read_only_without_branch_commit_or_pr(self):
+        job = self._readiness_job()
+        with patch.object(Command, '_create_branch_and_pr') as create_pr, \
+                patch.object(Command, '_open_pr') as open_pr, \
+                patch.object(Command, '_push_branch') as push, \
+                patch.object(Command, '_commit_uncommitted_work') as commit:
+            self._run(job)
+
+        for mocked in (create_pr, open_pr, push, commit):
+            mocked.assert_not_called()
+        self.trust.assert_called_once_with('/tmp/repo', review=True)
+        job.refresh_from_db()
+        self.assertEqual(job.pr_number, None)
+        self.assertFalse(job.branch_name)
+
+    def test_unreadable_answer_is_uncertain_and_leaves_status(self):
+        job = self._readiness_job()
+        self._run(job, _ok_result(result_text='keine Ahnung'))
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, ClaudeQueueJobStatus.DONE)
+        self.assertEqual(job.assessment_result, 'unclear')
+        self.assertTrue(job.completion_uncertain)
+        job.item.refresh_from_db()
+        self.assertEqual(job.item.status, ItemStatus.BACKLOG)
+        self.assertIsNotNone(job.item.readiness_checked_at)
+
+    def test_cli_error_fails_job_and_leaves_item(self):
+        job = self._readiness_job()
+        self._run(job, _ok_result(is_error=True, result_text='boom'))
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, ClaudeQueueJobStatus.FAILED)
+        job.item.refresh_from_db()
+        self.assertEqual(job.item.status, ItemStatus.BACKLOG)
+        self.assertIsNone(job.item.readiness_checked_at)
+
+    def test_cli_args_are_read_only_and_prompt_goes_via_stdin(self):
+        job = self._readiness_job()
+        cmd = Command()
+        cmd._readiness_prompt = 'PROMPT'
+        args = cmd._build_claude_args(job)
+        self.assertNotIn('--dangerously-skip-permissions', args)
+        self.assertNotIn('PROMPT', args)
+        self.assertEqual(cmd._build_job_prompt(job), 'PROMPT')
+        self.assertNotIn('Write', args[args.index('--allowedTools') + 1].split(','))

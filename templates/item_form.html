@@ -301,12 +301,12 @@
                 <div class="mb-3">
                     <label for="review_provider" class="form-label">Review durch</label>
                     <select class="form-select" id="review_provider" name="review_provider" form="itemForm">
-                        <option value="" {% if not item or not item.review_provider %}selected{% endif %}>Automatik{% if effective_review_provider_label %} (aktuell: {{ effective_review_provider_label }}){% endif %}</option>
+                        <option value="" {% if not item or not item.review_provider %}selected{% endif %}>Standard (Claude){% if effective_review_provider_label %} (aktuell: {{ effective_review_provider_label }}){% endif %}</option>
                         {% for value, display in agent_provider_choices %}
                         <option value="{{ value }}" {% if item and item.review_provider == value %}selected{% endif %}>{{ display }}</option>
                         {% endfor %}
                     </select>
-                    <small class="form-text text-muted">Automatik = der jeweils andere Provider als bei der Umsetzung.</small>
+                    <small class="form-text text-muted">Standard = Claude. OpenAI nur per bewusster Auswahl.</small>
                 </div>
 
                 <!-- Suggested Model (#834) -->

@@ -80,6 +80,21 @@ class ReviewNotAllowed(ValueError):
     """
 
 
+class OpenPullRequestExists(ValueError):
+    """The item already has an open pull request (#1466).
+
+    Enqueueing it again would create a second branch and PR for the same task.
+    Raised before a job is created or the item is moved; the UI offers an
+    explicit "Trotzdem einreihen" (``allow_with_open_pr``). The message is
+    user-facing.
+    """
+
+    def __init__(self, message: str, *, number: int, url: str):
+        super().__init__(message)
+        self.number = number
+        self.url = url
+
+
 REVIEWABLE_STATUSES = (ItemStatus.INTEGRATED, ItemStatus.TESTING)
 
 
@@ -153,6 +168,7 @@ def _check_credential(auth_user, provider, auth_mode) -> None:
 
 def enqueue_item_for_claude(
     item: Item, *, actor=None, allow_api_key_fallback: bool = False, provider=None,
+    allow_with_open_pr: bool = False,
 ) -> tuple[ClaudeQueueJob, bool]:
     """Hand ``item`` off to the Claude queue.
 
@@ -171,6 +187,10 @@ def enqueue_item_for_claude(
     when the resolved model has no known CLI translation — both rejected at the
     button, before the item is moved, rather than a job that fails minutes later.
 
+    Raises :class:`OpenPullRequestExists` when the item has a PR mapping in
+    state ``open`` (#1466), unless ``allow_with_open_pr`` is set; an override is
+    logged as ``item.claude_enqueued_despite_open_pr``.
+
     Returns ``(job, created)``. ``created`` is False when the item already
     had a queued/running job — that job is returned unchanged instead of
     creating a duplicate.
@@ -181,8 +201,8 @@ def enqueue_item_for_claude(
     with transaction.atomic():
         locked_item = Item.objects.select_for_update().get(pk=item.pk)
 
-        # A review job is not an implementation run (#1286); it must not make
-        # the item look "already enqueued".
+        # A review, triage or readiness job is not an implementation run (#1286); it must
+        # not make the item look "already enqueued".
         existing_job = ClaudeQueueJob.objects.filter(
             item=locked_item,
             status__in=[
@@ -190,9 +210,28 @@ def enqueue_item_for_claude(
                 ClaudeQueueJobStatus.QUEUED,
                 ClaudeQueueJobStatus.RUNNING,
             ],
-        ).exclude(kind=ClaudeQueueJobKind.REVIEW).order_by('-created_at').first()
+        ).exclude(
+            kind__in=[
+                ClaudeQueueJobKind.REVIEW, ClaudeQueueJobKind.TRIAGE, ClaudeQueueJobKind.READINESS,
+            ],
+        ).order_by('-created_at').first()
         if existing_job is not None:
             return existing_job, False
+
+        # A finished run whose PR is still open must not spawn a second branch
+        # and PR for the same task (#1466).
+        open_pr = locked_item.external_mappings.filter(
+            kind=ExternalIssueKind.PR, state='open',
+        ).order_by('number').first()
+        if open_pr is not None and not allow_with_open_pr:
+            raise OpenPullRequestExists(
+                f'Für Item #{locked_item.id} ist bereits der Pull Request '
+                f'#{open_pr.number} offen ({open_pr.html_url}). Ein erneutes '
+                f'Einreihen würde einen zweiten Branch und PR für dieselbe '
+                f'Aufgabe erzeugen.',
+                number=open_pr.number,
+                url=open_pr.html_url,
+            )
 
         # Re-triggering a halted sub-issue by hand must rejoin its chain, not
         # start a run beside it (#1079): the epic node reads the *newest* entry
@@ -265,6 +304,16 @@ def enqueue_item_for_claude(
             f'auth={auth_mode} via {who})'
         ),
     )
+    if open_pr is not None:
+        ActivityService().log(
+            verb='item.claude_enqueued_despite_open_pr',
+            target=locked_item,
+            actor=actor,
+            summary=(
+                f'Enqueued for {_provider_label(provider)} (job #{job.pk}) '
+                f'despite open PR #{open_pr.number}'
+            ),
+        )
     return job, True
 
 
@@ -315,8 +364,8 @@ def enqueue_review_for_claude(
                 f'gibt es nichts zu reviewen.'
             )
 
-        # Explicit provider (button) > item.review_provider > "the other one
-        # than the implementation" (see provider_rule).
+        # Explicit provider (button) > item.review_provider > Claude
+        # (see provider_rule).
         provider = _normalize_provider(
             provider or effective_review_provider(locked_item)
         )
@@ -349,6 +398,83 @@ def enqueue_review_for_claude(
         ),
     )
     return job, True
+
+
+def _enqueue_read_only_assessment(
+    item: Item, actor, kind: str, verb: str, label: str,
+) -> tuple[ClaudeQueueJob, bool]:
+    """Enqueue a read-only assessment job (``triage``, ``readiness``).
+
+    Credential, model and auth resolution are those of a Claude review; the
+    provider is always Claude. Like a review this neither moves the item nor
+    touches its description (no git-workflow hint), and the job stays outside
+    any epic chain (``parent_job`` empty).
+
+    Returns ``(job, created)``; ``created`` is False when a queued, running or
+    waiting job of this kind for the item already exists — that one is returned.
+    """
+    provider = AgentProvider.CLAUDE
+    with transaction.atomic():
+        locked_item = Item.objects.select_for_update().get(pk=item.pk)
+
+        existing_job = ClaudeQueueJob.objects.filter(
+            item=locked_item,
+            kind=kind,
+            status__in=[
+                ClaudeQueueJobStatus.QUEUED,
+                ClaudeQueueJobStatus.RUNNING,
+                ClaudeQueueJobStatus.WAITING_LIMIT,
+            ],
+        ).order_by('-created_at').first()
+        if existing_job is not None:
+            return existing_job, False
+
+        auth_mode = _resolve_run_auth(locked_item, provider)
+        auth_user = resolve_credential_user(locked_item, actor=actor)
+        _check_credential(auth_user, provider, auth_mode)
+        model = _resolve_run_model(locked_item, provider)
+
+        job = ClaudeQueueJob.objects.create(
+            item=locked_item,
+            project=locked_item.project,
+            status=ClaudeQueueJobStatus.QUEUED,
+            kind=kind,
+            provider=provider,
+            model=model,
+            auth_user=auth_user,
+            requested_auth_mode=auth_mode,
+            auth_mode=auth_mode,
+        )
+
+    who = auth_user.username if auth_user else 'host'
+    ActivityService().log(
+        verb=verb,
+        target=locked_item,
+        actor=actor,
+        summary=(
+            f'{label} enqueued for {_provider_label(provider)} (job #{job.pk}, model={model}, '
+            f'auth={auth_mode} via {who})'
+        ),
+    )
+    return job, True
+
+
+def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
+    """Enqueue a read-only ``triage`` job for ``item`` (see the helper)."""
+    return _enqueue_read_only_assessment(
+        item, actor, ClaudeQueueJobKind.TRIAGE, 'item.claude_triage_enqueued', 'Triage',
+    )
+
+
+def enqueue_readiness(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
+    """Enqueue a read-only ``readiness`` job for ``item`` (see the helper).
+
+    No status change, no description change, no duplicate while one is waiting.
+    """
+    return _enqueue_read_only_assessment(
+        item, actor, ClaudeQueueJobKind.READINESS,
+        'item.claude_readiness_enqueued', 'Readiness check',
+    )
 
 
 def create_sub_issue_job(sub_issue: Item, epic_job: ClaudeQueueJob, *, actor=None):

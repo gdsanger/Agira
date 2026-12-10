@@ -204,3 +204,11 @@ def review_report_markdown(raw):
                     lines.append(f'  \n  _Kriterium: {d.criterion}_')
             lines.append('')
     return '\n'.join(lines).strip()
+
+
+@register.filter
+def agent_state(item):
+    """Derived agent-queue badge of an item (``None`` = no badge)."""
+    from core.services.claude_queue.item_state import derive_item_agent_state
+
+    return derive_item_agent_state(item)

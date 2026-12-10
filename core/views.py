@@ -1,5 +1,5 @@
 from django.shortcuts import render, get_object_or_404, redirect
-from django.http import HttpResponse, JsonResponse, Http404
+from django.http import HttpResponse, HttpResponseForbidden, JsonResponse, Http404
 from django.views.decorators.http import require_POST, require_http_methods
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
@@ -45,6 +45,7 @@ from .services.storage import AttachmentStorageService
 from .services.storage.errors import AttachmentTooLarge
 from .services.agents import AgentService
 from .services.claude_queue.model_classifier import ModelClassifierService, suggest_model
+from .services.claude_queue.item_state import prefetch_agent_state
 from .services.mail import check_mail_trigger, prepare_mail_preview
 from .services.comments.mentions import extract_mentioned_user_ids
 from .services.change_policy_service import ChangePolicyService
@@ -295,6 +296,11 @@ def project_create(request):
             github_owner=request.POST.get('github_owner', ''),
             github_repo=request.POST.get('github_repo', ''),
             default_branch=request.POST.get('default_branch', '').strip() or 'main',
+            auto_triage='1' in request.POST.getlist('auto_triage'),
+            auto_readiness='1' in request.POST.getlist('auto_readiness'),
+            auto_implement_ready='1' in request.POST.getlist('auto_implement_ready'),
+            auto_review_after_merge='1' in request.POST.getlist('auto_review_after_merge'),
+            ai_watchdog='1' in request.POST.getlist('ai_watchdog'),
         )
         # Whoever creates a project obviously works on it, so assign them right
         # away (#1248) — otherwise the redirect below would land on a project
@@ -333,6 +339,18 @@ def project_edit(request, id):
         project.default_branch = (
             request.POST.get('default_branch', project.default_branch).strip() or 'main'
         )
+        # The switch posts a hidden "0" first, so an unchecked box still arrives;
+        # other forms that omit the field leave the setting alone.
+        if 'auto_triage' in request.POST:
+            project.auto_triage = '1' in request.POST.getlist('auto_triage')
+        if 'auto_readiness' in request.POST:
+            project.auto_readiness = '1' in request.POST.getlist('auto_readiness')
+        if 'auto_implement_ready' in request.POST:
+            project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
+        if 'auto_review_after_merge' in request.POST:
+            project.auto_review_after_merge = '1' in request.POST.getlist('auto_review_after_merge')
+        if 'ai_watchdog' in request.POST:
+            project.ai_watchdog = '1' in request.POST.getlist('ai_watchdog')
         project.save()
         
         return JsonResponse({
@@ -477,10 +495,15 @@ def items_inbox(request):
     """Items Inbox page view."""
     items = Item.objects.filter(status=ItemStatus.INBOX).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-created_at')
-    
+    ).prefetch_related(prefetch_agent_state()).order_by('-created_at')
+
+    only_unqualified = request.GET.get('qualification') == 'unqualified'
+    if only_unqualified:
+        items = items.filter(qualified_at__isnull=True)
+
     context = {
         'items': items,
+        'only_unqualified': only_unqualified,
     }
     return render(request, 'items_inbox.html', context)
 
@@ -489,7 +512,7 @@ def items_backlog(request):
     """Items Backlog page view."""
     items = Item.objects.filter(status=ItemStatus.BACKLOG).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-updated_at')
+    ).prefetch_related(prefetch_agent_state()).order_by('-updated_at')
     
     # Search filter
     q = request.GET.get('q', '')
@@ -523,7 +546,7 @@ def items_working(request):
     """Items Working page view."""
     items = Item.objects.filter(status=ItemStatus.WORKING).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-updated_at')
+    ).prefetch_related(prefetch_agent_state()).order_by('-updated_at')
     
     # Search filter
     q = request.GET.get('q', '')
@@ -557,7 +580,7 @@ def items_testing(request):
     """Items Testing page view."""
     items = Item.objects.filter(status=ItemStatus.TESTING).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-updated_at')
+    ).prefetch_related(prefetch_agent_state()).order_by('-updated_at')
     
     # Search filter
     q = request.GET.get('q', '')
@@ -1282,6 +1305,17 @@ def item_status(request, item_id):
         'item': item
     })
 
+def _render_markdown_safe(text):
+    """Markdown -> bleach-sanitised HTML (same pipeline as other AI output)."""
+    if not text:
+        return ''
+    MARKDOWN_PARSER.reset()
+    html = MARKDOWN_PARSER.convert(text)
+    return mark_safe(bleach.clean(
+        html, tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRIBUTES, strip=True
+    ))
+
+
 @login_required
 def item_detail(request, item_id):
     """Item detail page with tabs."""
@@ -1378,6 +1412,12 @@ def item_detail(request, item_id):
             and item.external_mappings.filter(kind=ExternalIssueKind.PR).exists()
         ),
         **_review_override_context(item),
+        'can_requalify': request.user.role == UserRole.AGENT and (
+            item.status in (ItemStatus.REVIEW, ItemStatus.BACKLOG)
+            or (item.status == ItemStatus.INBOX and item.qualified_at is not None)
+        ),
+        'qualification_summary_html': _render_markdown_safe(item.qualification_summary),
+        'lifecycle_findings': item.lifecycle_findings.filter(resolved_at__isnull=True),
     }
     return render(request, 'item_detail.html', context)
 
@@ -1420,7 +1460,7 @@ def _resolve_agent_providers(request, item):
     """Apply implementation/review provider from the form (#1300).
 
     Only valid provider slugs are taken; anything else keeps the current value.
-    An empty review provider means "automatic" and is valid.
+    An empty review provider means "default (Claude)" and is valid.
     """
     value = request.POST.get('implementation_provider', '').strip()
     if value in AgentProvider.values:
@@ -1535,6 +1575,24 @@ def item_update_field(request, item_id):
 
 @login_required
 @require_http_methods(["POST"])
+def item_requalify(request, item_id):
+    """Reset the triage marker so the item is assessed again ("Neu bewerten").
+
+    Only available for users with Agent role. Redirects back to the detail page.
+    """
+    item = get_object_or_404(Item, id=item_id)
+
+    if request.user.role != UserRole.AGENT:
+        return HttpResponseForbidden('Only users with Agent role can request a new triage.')
+
+    from .services.workflow.qualification import reset_qualification
+    reset_qualification(item, request.user)
+    messages.success(request, 'Das Item wurde zurück in die Inbox gestellt und wird neu bewertet.')
+    return redirect('item-detail', item_id=item.id)
+
+
+@login_required
+@require_http_methods(["POST"])
 def item_take_over_responsible(request, item_id):
     """
     Take over action - sets responsible to current agent user.
@@ -1606,8 +1664,7 @@ def item_claude_review(request, item_id):
     Only for items in Integrated/Testing with a linked PR. Does not change the
     item's status or description. An already active review job is returned
     instead of creating a second one. POST ``provider`` picks the reviewer;
-    without it the review rule applies (``item.review_provider``, else the other
-    provider than the implementation, #1300).
+    without it the review rule applies (``item.review_provider``, else Claude, #1472).
     """
     from core.services.claude_queue.credentials import (
         MissingClaudeCredential,
@@ -1779,6 +1836,7 @@ def item_claude_enqueue(request, item_id):
     )
     from core.services.claude_queue.enqueue import (
         InvalidClaudeModel,
+        OpenPullRequestExists,
         SubIssueOutsideEpic,
         enqueue_epic_for_claude,
         enqueue_item_for_claude,
@@ -1793,9 +1851,22 @@ def item_claude_enqueue(request, item_id):
             'error': 'Cannot enqueue a closed item for the agent queue.',
         }, status=400)
 
-    enqueue = enqueue_epic_for_claude if is_epic(item) else enqueue_item_for_claude
+    kwargs = {}
+    if is_epic(item):
+        enqueue = enqueue_epic_for_claude
+    else:
+        enqueue = enqueue_item_for_claude
+        kwargs['allow_with_open_pr'] = request.POST.get('allow_with_open_pr') in ('1', 'true', 'True')
     try:
-        job, created = enqueue(item, actor=request.user, provider=_posted_provider(request))
+        job, created = enqueue(item, actor=request.user, provider=_posted_provider(request), **kwargs)
+    except OpenPullRequestExists as e:
+        # An open PR already exists (#1466): 409 so the UI can offer an
+        # explicit "Trotzdem einreihen".
+        return JsonResponse({
+            'success': False,
+            'error': str(e),
+            'open_pr': {'number': e.number, 'url': e.url},
+        }, status=409)
     except (MissingClaudeCredential, MissingOpenAICredential, InvalidClaudeModel, SubIssueOutsideEpic) as e:
         # All three are user-fixable situations, not server errors: a missing
         # credential, an unmapped model, or a sub-issue that must go through its
@@ -6062,6 +6133,18 @@ def project_update(request, id):
         project.default_branch = (
             request.POST.get('default_branch', project.default_branch).strip() or 'main'
         )
+        # The switch posts a hidden "0" first, so an unchecked box still arrives;
+        # other forms that omit the field leave the setting alone.
+        if 'auto_triage' in request.POST:
+            project.auto_triage = '1' in request.POST.getlist('auto_triage')
+        if 'auto_readiness' in request.POST:
+            project.auto_readiness = '1' in request.POST.getlist('auto_readiness')
+        if 'auto_implement_ready' in request.POST:
+            project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
+        if 'auto_review_after_merge' in request.POST:
+            project.auto_review_after_merge = '1' in request.POST.getlist('auto_review_after_merge')
+        if 'ai_watchdog' in request.POST:
+            project.ai_watchdog = '1' in request.POST.getlist('ai_watchdog')
         project.save()
         return JsonResponse({'success': True, 'message': 'Project updated successfully'})
     except Exception as e:

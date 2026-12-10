@@ -71,6 +71,7 @@ urlpatterns = [
     path('items/<int:item_id>/edit/', views.item_edit, name='item-edit'),
     path('items/<int:item_id>/update/', views.item_update, name='item-update'),
     path('items/<int:item_id>/field/', views.item_update_field, name='item-update-field'),
+    path('items/<int:item_id>/requalify/', views.item_requalify, name='item-requalify'),
     path('items/<int:item_id>/take-over-responsible/', views.item_take_over_responsible, name='item-take-over-responsible'),
     path('items/<int:item_id>/claude-enqueue/', views.item_claude_enqueue, name='item-claude-enqueue'),
     path('items/parent-search/', views_items.items_parent_search, name='items-parent-search'),

@@ -115,7 +115,7 @@ class ClaudeProvider(AgentProvider):
         here (#1082).
         """
         model = self.model_id(job.model or job.item.suggested_model)
-        if job.is_review:
+        if job.is_review or job.is_triage or job.is_readiness:
             # Read-only: no --dangerously-skip-permissions; the checkout's
             # settings allow only reading and deny writes/commits/pushes.
             return [

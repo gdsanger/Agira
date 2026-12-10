@@ -8,6 +8,8 @@ from core.models import (
     ClaudeQueueJob,
     ClaudeQueueJobModel,
     ClaudeQueueJobStatus,
+    ExternalIssueKind,
+    ExternalIssueMapping,
     Item,
     ItemStatus,
     ItemType,
@@ -201,3 +203,49 @@ class EpicEnqueueRoutingTestCase(TestCase):
         self.assertFalse(job.is_epic_node)
         self.sub_issue.refresh_from_db()
         self.assertIn(GIT_WORKFLOW_HINT_MARKER, self.sub_issue.description)
+
+
+class ItemClaudeEnqueueOpenPrViewTestCase(TestCase):
+    """#1466: 409 with PR hint while a PR is open; override via allow_with_open_pr."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='testuser', password='testpass123', email='test@example.com',
+        )
+        self.client.login(username='testuser', password='testpass123')
+        project = Project.objects.create(name='Test Project')
+        item_type = ItemType.objects.create(key='bug', name='Bug')
+        self.item = Item.objects.create(
+            title='Fix', description='d', project=project, type=item_type,
+            status=ItemStatus.BACKLOG,
+        )
+        ExternalIssueMapping.objects.create(
+            item=self.item, github_id=7, number=42, kind=ExternalIssueKind.PR,
+            state='open', html_url='https://github.com/o/r/pull/42',
+        )
+        self.url = reverse('item-claude-enqueue', args=[self.item.id])
+
+    def test_open_pr_returns_409(self):
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 409)
+        data = response.json()
+        self.assertFalse(data['success'])
+        self.assertIn('#42', data['error'])
+        self.assertEqual(
+            data['open_pr'], {'number': 42, 'url': 'https://github.com/o/r/pull/42'},
+        )
+        self.assertFalse(ClaudeQueueJob.objects.filter(item=self.item).exists())
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.status, ItemStatus.BACKLOG)
+
+    def test_override_creates_job(self):
+        response = self.client.post(self.url, {'allow_with_open_pr': '1'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ClaudeQueueJob.objects.filter(item=self.item).count(), 1)
+
+    def test_merged_pr_enqueues_normally(self):
+        ExternalIssueMapping.objects.update(state='merged')
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, 200)

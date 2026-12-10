@@ -77,6 +77,23 @@ class ApprovalStatus(models.TextChoices):
     INFO = 'Info', _('Info')
 
 
+class ItemQualificationResult(models.TextChoices):
+    """Outcome of the agent triage of an Inbox item."""
+    READY = 'ready', _('Bereit')
+    QUESTIONS = 'questions', _('Fragen offen')
+    SOLVED = 'solved', _('Bereits gelöst')
+    DUPLICATE = 'duplicate', _('Dublette')
+    NOT_SENSIBLE = 'not_sensible', _('Nicht sinnvoll')
+    UNCLEAR = 'unclear', _('Bewertung unklar')
+
+
+class ItemReadinessResult(models.TextChoices):
+    """Outcome of the agent readiness check of a Backlog item."""
+    READY = 'ready', _('Bereit')
+    QUESTIONS = 'questions', _('Fragen offen')
+    UNCLEAR = 'unclear', _('Prüfung unklar')
+
+
 class ItemStatus(models.TextChoices):
     INBOX = 'Inbox', _('📥 Inbox')
     BACKLOG = 'Backlog', _('📋 Backlog')
@@ -467,6 +484,30 @@ class Project(models.Model):
     default_branch = models.CharField(
         max_length=255, default='main', blank=True,
         help_text=_('Default branch of the GitHub repository (e.g. main or master).'),
+    )
+    # Opt-in for the lifecycle agents: new Inbox items of this project are
+    # assessed automatically by a read-only ``triage`` queue job.
+    auto_triage = models.BooleanField(
+        default=False,
+        help_text=_('Automatically triage new Inbox items with a read-only agent run.'),
+    )
+    # Opt-ins for the readiness check of Backlog items (read-only
+    # ``readiness`` queue job) and for implementing ready items right away.
+    auto_readiness = models.BooleanField(
+        default=False,
+        help_text=_('Automatically check Backlog items against the code with a read-only agent run.'),
+    )
+    auto_implement_ready = models.BooleanField(
+        default=False,
+        help_text=_('Automatically enqueue Backlog items for implementation when the readiness check finds no open questions.'),
+    )
+    auto_review_after_merge = models.BooleanField(
+        default=False,
+        help_text=_('Automatically enqueue a read-only review when a PR merged into the default branch moves an item to Testing.'),
+    )
+    ai_watchdog = models.BooleanField(
+        default=False,
+        help_text=_('Let the AI watchdog regularly read open items for unclear, contradictory or duplicate content.'),
     )
     clients = models.ManyToManyField(Organisation, blank=True, related_name='projects')
     # Which users this project is relevant for (#1248). Deliberately a plain
@@ -927,6 +968,33 @@ class Item(models.Model):
     solution_release = models.ForeignKey(Release, on_delete=models.SET_NULL, null=True, blank=True, related_name='items')
     changes = models.ManyToManyField(Change, blank=True, related_name='items')
     intern = models.BooleanField(default=False)
+    # Triage marker: empty ``qualified_at`` = not assessed yet.
+    qualified_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=_('When the item was last triaged; empty = not assessed yet'),
+    )
+    qualification_result = models.CharField(
+        max_length=20, blank=True, choices=ItemQualificationResult.choices,
+        help_text=_('Outcome of the last triage'),
+    )
+    qualification_summary = models.TextField(
+        blank=True,
+        help_text=_('Short rationale and recommendation of the triage agent (Markdown)'),
+    )
+    # Readiness marker: empty ``readiness_checked_at`` = not checked yet.
+    readiness_checked_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=_('When the item was last checked for readiness; empty = not checked yet'),
+    )
+    readiness_result = models.CharField(
+        max_length=20, blank=True, choices=ItemReadinessResult.choices,
+        help_text=_('Outcome of the last readiness check'),
+    )
+    # Set via ``QuerySet.update`` so it never bumps ``updated_at``.
+    ai_watchdog_checked_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=_('When the AI watchdog last read this item; empty = never'),
+    )
     suggested_model = models.CharField(
         max_length=20,
         choices=AGENT_MODEL_CHOICES,
@@ -934,8 +1002,7 @@ class Item(models.Model):
         help_text=_('AI-suggested Claude model for automated processing. A suggestion, not a gate — overridable in the UI.'),
     )
     # Provider selection (#1297). ``implementation_provider`` drives the code run;
-    # ``review_provider`` blank = automatic ("the other one than the
-    # implementation", resolved when the review is enqueued).
+    # ``review_provider`` blank = default (Claude, #1472).
     implementation_provider = models.CharField(
         max_length=20,
         choices=AgentProvider.choices,
@@ -947,7 +1014,7 @@ class Item(models.Model):
         choices=AgentProvider.choices,
         blank=True,
         default='',
-        help_text=_('Coding agent for the review; empty = automatic (the one that did not implement)'),
+        help_text=_('Coding agent for the review; empty = default (Claude)'),
     )
     # Which credential a Claude run for this item is billed to (#1083). Default
     # is the subscription: the quota is already paid for, so pay-per-use has to
@@ -1167,6 +1234,45 @@ class ItemStatusChange(models.Model):
 
     def __str__(self):
         return f"#{self.item_id}: {self.from_status or '∅'} → {self.to_status} @ {self.changed_at}"
+
+
+class FindingSource(models.TextChoices):
+    RULE = 'rule', _('Rule')
+    AI = 'ai', _('AI')
+
+
+class LifecycleFinding(models.Model):
+    """A watchdog finding about a stalled or inconsistent item (#1473).
+
+    At most one open finding (``resolved_at IS NULL``) per ``(item, rule)``:
+    the watchdog refreshes ``last_seen_at`` while the condition holds and sets
+    ``resolved_at`` once it is gone. A recurrence opens a new finding.
+    """
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='lifecycle_findings')
+    rule = models.CharField(max_length=50, help_text=_('Rule key, e.g. inbox_stale'))
+    source = models.CharField(max_length=10, choices=FindingSource.choices, default=FindingSource.RULE)
+    summary = models.TextField(help_text=_('What was found'))
+    recommendation = models.TextField(help_text=_('Recommended next step'))
+    first_seen_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    comment = models.ForeignKey(
+        'ItemComment', on_delete=models.SET_NULL, null=True, blank=True, related_name='lifecycle_findings',
+        help_text=_('Internal note written when the finding was opened'),
+    )
+
+    class Meta:
+        ordering = ['first_seen_at', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['item', 'rule'],
+                condition=models.Q(resolved_at__isnull=True),
+                name='unique_open_lifecycle_finding_per_item_rule',
+            ),
+        ]
+
+    def __str__(self):
+        return f"#{self.item_id}: {self.rule}"
 
 
 class ItemStatusSnapshot(models.Model):
@@ -2279,6 +2385,8 @@ class ClaudeQueueJobKind(models.TextChoices):
     ISSUE = 'issue', _('Issue run')
     EPIC = 'epic', _('Epic orchestration')
     REVIEW = 'review', _('Review')
+    TRIAGE = 'triage', _('Triage')
+    READINESS = 'readiness', _('Readiness')
 
 
 class ClaudeQueueReviewVerdict(models.TextChoices):
@@ -2394,6 +2502,20 @@ class ClaudeQueueJob(models.Model):
         null=True,
         blank=True,
         help_text=_('When the hints of a passed review were marked as read'),
+    )
+    # --- Read-only assessment result ---------------------------------------- #
+    # Generic fields for read-only assessment runs (currently ``triage``); see
+    # core.services.claude_queue.triage.
+    assessment_result = models.CharField(
+        max_length=30,
+        blank=True,
+        default='',
+        help_text=_('Result of a read-only assessment job (e.g. triage); empty otherwise'),
+    )
+    assessment_report = models.TextField(
+        blank=True,
+        default='',
+        help_text=_('Raw agent answer of a read-only assessment job'),
     )
     parent_job = models.ForeignKey(
         'self',
@@ -2695,6 +2817,16 @@ class ClaudeQueueJob(models.Model):
             and self.review_hints_acknowledged_at is None
             and self.review_hint_count > 0
         )
+
+    @property
+    def is_triage(self):
+        """True if this entry is a read-only triage of an inbox item."""
+        return self.kind == ClaudeQueueJobKind.TRIAGE
+
+    @property
+    def is_readiness(self):
+        """True if this entry is a read-only readiness check of a backlog item."""
+        return self.kind == ClaudeQueueJobKind.READINESS
 
     @property
     def is_review(self):

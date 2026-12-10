@@ -134,7 +134,7 @@ Modus-Angabe (Alt-Jobs von vor #1083); die Wahl je Issue hat Vorrang.
 Datenmodell für den zweiten Provider der Agent-Queue:
 
 - `AgentProvider` (`claude`, `openai`); `Item.implementation_provider` (Default
-  `claude`), `Item.review_provider` (leer = Automatik „anderer als Umsetzung“),
+  `claude`), `Item.review_provider` (leer = Standard Claude),
   `ClaudeQueueJob.provider` (Default `claude`, bei Review-Jobs der
   Review-Provider). Bestehende Zeilen behalten implizit `claude`.
 - `OpenAIQueueJobModel` + `OPENAI_CLI_MODEL_IDS` (Slug → `codex exec -m`);

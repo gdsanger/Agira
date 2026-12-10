@@ -87,6 +87,76 @@
                                    placeholder="main">
                             <div class="form-text">Basis für Claude-Queue-Branches und PRs (z. B. <code>main</code> oder <code>master</code>).</div>
                         </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="auto_triage" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="auto_triage"
+                                       name="auto_triage"
+                                       value="1"
+                                       {% if project and project.auto_triage %}checked{% endif %}>
+                                <label class="form-check-label" for="auto_triage">Neue Inbox-Items automatisch triagieren</label>
+                            </div>
+                            <div class="form-text">Ein read-only Agent-Lauf bewertet unbewertete Inbox-Items gegen Code und Wissensstand (nur mit GitHub-Repository). Nichts wird automatisch geschlossen.</div>
+                        </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="auto_readiness" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="auto_readiness"
+                                       name="auto_readiness"
+                                       value="1"
+                                       {% if project and project.auto_readiness %}checked{% endif %}>
+                                <label class="form-check-label" for="auto_readiness">Backlog-Items automatisch auf Umsetzbarkeit prüfen</label>
+                            </div>
+                            <div class="form-text">Ein read-only Agent-Lauf prüft ungeprüfte Backlog-Items gegen den Code und legt offene Fragen an (nur mit GitHub-Repository). Items mit Fragen gehen auf „Clarification“.</div>
+                        </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="auto_implement_ready" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="auto_implement_ready"
+                                       name="auto_implement_ready"
+                                       value="1"
+                                       {% if project and project.auto_implement_ready %}checked{% endif %}>
+                                <label class="form-check-label" for="auto_implement_ready">Geprüfte Items ohne Fragen automatisch umsetzen</label>
+                            </div>
+                            <div class="form-text">Ist die Prüfung ohne offene Fragen, wird das Item sofort in die Agent Queue eingereiht (nicht bei Sub-Issues eines Epics und nicht bei offenem PR).</div>
+                        </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="auto_review_after_merge" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="auto_review_after_merge"
+                                       name="auto_review_after_merge"
+                                       value="1"
+                                       {% if project and project.auto_review_after_merge %}checked{% endif %}>
+                                <label class="form-check-label" for="auto_review_after_merge">Review nach Merge nach main automatisch einreihen</label>
+                            </div>
+                            <div class="form-text">Wechselt ein Item durch den Merge in den Trunk auf „Testing“, wird ein read-only Review eingereiht (nicht für Sub-Issues eines Epics).</div>
+                        </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="ai_watchdog" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="ai_watchdog"
+                                       name="ai_watchdog"
+                                       value="1"
+                                       {% if project and project.ai_watchdog %}checked{% endif %}>
+                                <label class="form-check-label" for="ai_watchdog">Offene Items per KI-Watchdog auf Unklarheiten prüfen</label>
+                            </div>
+                            <div class="form-text">Ein KI-Agent liest offene Items (Inbox, Backlog, Clarification, Working) und meldet unklare, widersprüchliche oder doppelte Items als Befund.</div>
+                        </div>
                     </div>
                 </div>
             </div>

@@ -17,7 +17,10 @@ from core.models import (
     ItemStatus,
     ExternalIssueMapping,
     ExternalIssueKind,
+    ClaudeQueueJob,
 )
+from core.services.github.service import GitHubService
+from core.services.integrations.base import IntegrationError
 from core.management.commands.github_sync_worker import Command
 
 User = get_user_model()
@@ -854,3 +857,181 @@ class GitHubSyncWorkerHelperMethodsTestCase(TestCase):
         result = self.command._should_push_to_weaviate(self.mapping, state_changed=False)
         
         self.assertFalse(result)
+
+
+class GitHubSyncWorkerPRReconcileTestCase(TestCase):
+    """PR mappings are reconciled with GitHub even when no webhook arrives."""
+
+    def setUp(self):
+        config = GitHubConfiguration.load()
+        config.enable_github = True
+        config.github_token = 'test_token_123'
+        config.github_api_base_url = 'https://api.github.com'
+        config.save()
+
+        self.project = Project.objects.create(
+            name='PR Project', github_owner='testowner', github_repo='testrepo',
+        )
+        self.item_type = ItemType.objects.create(key='feature', name='Feature')
+        self.item = Item.objects.create(
+            project=self.project, title='PR item', type=self.item_type,
+            status=ItemStatus.WORKING,
+        )
+        self.mapping = self._pr_mapping(self.item, 7, 7001)
+        self.job = ClaudeQueueJob.objects.create(
+            item=self.item, project=self.project, pr_number=7, pr_state='open',
+        )
+
+    def _pr_mapping(self, item, number, github_id, state='open'):
+        return ExternalIssueMapping.objects.create(
+            item=item, github_id=github_id, number=number,
+            kind=ExternalIssueKind.PR, state=state,
+            html_url=f'https://github.com/testowner/testrepo/pull/{number}',
+        )
+
+    @staticmethod
+    def _pr_payload(github_id, number, merged):
+        return {
+            'id': github_id,
+            'number': number,
+            'state': 'closed' if merged else 'open',
+            'merged': merged,
+            'merged_at': '2026-01-01T10:00:00Z' if merged else None,
+            'merge_commit_sha': 'abc123' if merged else None,
+            'body': '## Zusammenfassung\nFertig',
+            'html_url': f'https://github.com/testowner/testrepo/pull/{number}',
+            'base': {'ref': 'main'},
+            'head': {'ref': 'fix/x'},
+        }
+
+    def _run(self, client, *args):
+        out = StringIO()
+        with patch('core.services.github.service.GitHubService._get_client', return_value=client), \
+             patch('core.management.commands.github_sync_worker.is_available', return_value=False), \
+             patch('core.services.github.service.GitHubService._maybe_open_epic_pr', return_value=False), \
+             patch('core.services.github.service.GitHubService._advance_epic_chain', return_value=False):
+            call_command('github_sync_worker', *args, stdout=out)
+        return out.getvalue()
+
+    def test_merged_pr_without_webhook_is_picked_up(self):
+        client = MagicMock()
+        client.get_pr.return_value = self._pr_payload(7001, 7, merged=True)
+
+        output = self._run(client)
+
+        self.mapping.refresh_from_db()
+        self.job.refresh_from_db()
+        self.item.refresh_from_db()
+        self.assertEqual(self.mapping.state, 'merged')
+        self.assertEqual(self.job.pr_state, 'merged')
+        self.assertEqual(self.item.status, ItemStatus.TESTING)
+        self.assertIn('PRs reconciled: 1/1', output)
+        self.assertIn('PR merges detected: 1', output)
+
+    def test_second_run_is_idempotent_and_skips_merged(self):
+        client = MagicMock()
+        client.get_pr.return_value = self._pr_payload(7001, 7, merged=True)
+        self._run(client)
+        client.get_pr.reset_mock()
+
+        output = self._run(client)
+
+        client.get_pr.assert_not_called()
+        self.assertIn('PRs reconciled: 0/0', output)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.status, ItemStatus.TESTING)
+
+    def test_late_webhook_after_sync_changes_nothing(self):
+        client = MagicMock()
+        payload = self._pr_payload(7001, 7, merged=True)
+        client.get_pr.return_value = payload
+        self._run(client)
+
+        result = GitHubService().apply_pr_webhook_event(payload)
+
+        self.assertTrue(result['matched'])
+        self.assertFalse(result['item_transitioned'])
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.status, ItemStatus.TESTING)
+
+    def test_still_open_pr_stays_open(self):
+        client = MagicMock()
+        client.get_pr.return_value = self._pr_payload(7001, 7, merged=False)
+
+        output = self._run(client)
+
+        self.mapping.refresh_from_db()
+        self.job.refresh_from_db()
+        self.item.refresh_from_db()
+        self.assertEqual(self.mapping.state, 'open')
+        self.assertEqual(self.job.pr_state, 'open')
+        self.assertEqual(self.item.status, ItemStatus.WORKING)
+        self.assertIn('PR merges detected: 0', output)
+
+    def test_closed_items_and_terminal_mappings_are_not_queried(self):
+        closed_item = Item.objects.create(
+            project=self.project, title='Closed', type=self.item_type,
+            status=ItemStatus.CLOSED,
+        )
+        self._pr_mapping(closed_item, 8, 7002)
+        self._pr_mapping(self.item, 9, 7003, state='closed')
+        client = MagicMock()
+        client.get_pr.return_value = self._pr_payload(7001, 7, merged=False)
+
+        self._run(client)
+
+        self.assertEqual(client.get_pr.call_count, 1)
+        self.assertEqual(client.get_pr.call_args.args[2], 7)
+
+    def test_error_on_one_pr_does_not_abort_run(self):
+        other_item = Item.objects.create(
+            project=self.project, title='Other', type=self.item_type,
+            status=ItemStatus.WORKING,
+        )
+        other = self._pr_mapping(other_item, 8, 7002)
+        client = MagicMock()
+
+        def get_pr(owner, repo, number):
+            if number == 7:
+                raise IntegrationError('boom')
+            return self._pr_payload(7002, 8, merged=True)
+
+        client.get_pr.side_effect = get_pr
+
+        output = self._run(client)
+
+        other.refresh_from_db()
+        self.mapping.refresh_from_db()
+        self.assertEqual(other.state, 'merged')
+        self.assertEqual(self.mapping.state, 'open')
+        self.assertIn('PRs reconciled: 1/2', output)
+        self.assertIn('PR errors: 1', output)
+
+    def test_dry_run_writes_nothing(self):
+        client = MagicMock()
+        client.get_pr.return_value = self._pr_payload(7001, 7, merged=True)
+
+        output = self._run(client, '--dry-run')
+
+        client.get_pr.assert_not_called()
+        self.mapping.refresh_from_db()
+        self.item.refresh_from_db()
+        self.assertEqual(self.mapping.state, 'open')
+        self.assertEqual(self.item.status, ItemStatus.WORKING)
+        self.assertIn('Would reconcile PR #7', output)
+
+    def test_project_filter_applies_to_prs(self):
+        other_project = Project.objects.create(
+            name='Other', github_owner='o', github_repo='r',
+        )
+        other_item = Item.objects.create(
+            project=other_project, title='Other', type=self.item_type,
+            status=ItemStatus.WORKING,
+        )
+        self._pr_mapping(other_item, 8, 7002)
+        client = MagicMock()
+        client.get_pr.return_value = self._pr_payload(7001, 7, merged=False)
+
+        self._run(client, '--project-id', str(self.project.id))
+
+        self.assertEqual(client.get_pr.call_count, 1)

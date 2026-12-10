@@ -168,16 +168,17 @@ Ein Mensch kann das Ergebnis eines Reviews bewusst überschreiben. Das ist
 ## Provider (Claude / OpenAI Codex)
 
 Review-Jobs laufen mit dem Review-Provider des Items (`review_provider`, leer =
-der jeweils andere als bei der Umsetzung). Prompt, Urteils-Schema, Parser und
+Standard Claude). Prompt, Urteils-Schema, Parser und
 `review_apply`/`review_override` sind provider-neutral; der Bericht-Kommentar
 nennt Provider und Modell („Geurteilt von“).
 
-- **Regel „anderer Provider“:** Ohne gesetzten `review_provider` reviewt der
-  andere Provider als der, der zuletzt sauber umgesetzt hat (ein Lauf mit
-  `completion_uncertain` zählt nicht; ohne Lauf: der andere als
-  `implementation_provider`). Ein gesetzter `review_provider` gewinnt.
-  Umsetzung Claude → Review OpenAI und umgekehrt. Einrichtung des
-  OpenAI-Providers: [`OPENAI_PROVIDER_SETUP.md`](OPENAI_PROVIDER_SETUP.md).
+- **Regel „Standard Claude“:** Ohne gesetzten `review_provider` reviewt
+  immer Claude, unabhängig davon, wer umgesetzt hat. OpenAI Codex reviewt nur
+  bei bewusster Auswahl (`review_provider='openai'` am Item oder expliziter
+  Provider beim Einreihen). Begründung: Die frühere Kreuzlogik („anderer
+  Provider als bei der Umsetzung“) führte dazu, dass kaum ein Review bestand.
+  Einrichtung des OpenAI-Providers:
+  [`OPENAI_PROVIDER_SETUP.md`](OPENAI_PROVIDER_SETUP.md).
 - **Codex read-only:** `codex exec -s read-only -c approval_policy=never`,
   ohne `--dangerously-bypass-approvals-and-sandbox` (Test:
   `test_codex_review`). Schreiben, Commit und Push sind damit durch die Sandbox
