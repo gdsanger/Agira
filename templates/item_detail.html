@@ -200,6 +200,14 @@
             {% elif item.status == 'Inbox' %}
             <span class="badge bg-light text-dark border">Triage: nicht bewertet</span>
             {% endif %}
+            {% if item.readiness_checked_at %}
+            <span class="badge {% if item.readiness_result == 'ready' %}bg-success{% elif item.readiness_result == 'questions' %}bg-warning text-dark{% else %}bg-secondary{% endif %}"
+                  title="Readiness-Prüfung gegen den Code">
+                Readiness: {{ item.get_readiness_result_display|default:"geprüft" }} · {{ item.readiness_checked_at|date:"Y-m-d H:i" }}
+            </span>
+            {% elif item.status == 'Backlog' %}
+            <span class="badge bg-light text-dark border">Readiness: nicht geprüft</span>
+            {% endif %}
         </div>
     </div>
 
