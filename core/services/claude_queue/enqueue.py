@@ -201,8 +201,8 @@ def enqueue_item_for_claude(
     with transaction.atomic():
         locked_item = Item.objects.select_for_update().get(pk=item.pk)
 
-        # A review job is not an implementation run (#1286); it must not make
-        # the item look "already enqueued".
+        # A review or triage job is not an implementation run (#1286); it must
+        # not make the item look "already enqueued".
         existing_job = ClaudeQueueJob.objects.filter(
             item=locked_item,
             status__in=[
@@ -210,7 +210,9 @@ def enqueue_item_for_claude(
                 ClaudeQueueJobStatus.QUEUED,
                 ClaudeQueueJobStatus.RUNNING,
             ],
-        ).exclude(kind=ClaudeQueueJobKind.REVIEW).order_by('-created_at').first()
+        ).exclude(
+            kind__in=[ClaudeQueueJobKind.REVIEW, ClaudeQueueJobKind.TRIAGE],
+        ).order_by('-created_at').first()
         if existing_job is not None:
             return existing_job, False
 
@@ -390,6 +392,63 @@ def enqueue_review_for_claude(
         actor=actor,
         summary=(
             f'Review enqueued for {_provider_label(provider)} (job #{job.pk}, model={model}, '
+            f'auth={auth_mode} via {who})'
+        ),
+    )
+    return job, True
+
+
+def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
+    """Enqueue a read-only ``triage`` job for ``item``.
+
+    Credential, model and auth resolution are those of a Claude review; the
+    provider is always Claude. Like a review this neither moves the item nor
+    touches its description (no git-workflow hint), and the job stays outside
+    any epic chain (``parent_job`` empty).
+
+    Returns ``(job, created)``; ``created`` is False when a queued, running or
+    waiting triage job for the item already exists — that one is returned.
+    """
+    provider = AgentProvider.CLAUDE
+    with transaction.atomic():
+        locked_item = Item.objects.select_for_update().get(pk=item.pk)
+
+        existing_job = ClaudeQueueJob.objects.filter(
+            item=locked_item,
+            kind=ClaudeQueueJobKind.TRIAGE,
+            status__in=[
+                ClaudeQueueJobStatus.QUEUED,
+                ClaudeQueueJobStatus.RUNNING,
+                ClaudeQueueJobStatus.WAITING_LIMIT,
+            ],
+        ).order_by('-created_at').first()
+        if existing_job is not None:
+            return existing_job, False
+
+        auth_mode = _resolve_run_auth(locked_item, provider)
+        auth_user = resolve_credential_user(locked_item, actor=actor)
+        _check_credential(auth_user, provider, auth_mode)
+        model = _resolve_run_model(locked_item, provider)
+
+        job = ClaudeQueueJob.objects.create(
+            item=locked_item,
+            project=locked_item.project,
+            status=ClaudeQueueJobStatus.QUEUED,
+            kind=ClaudeQueueJobKind.TRIAGE,
+            provider=provider,
+            model=model,
+            auth_user=auth_user,
+            requested_auth_mode=auth_mode,
+            auth_mode=auth_mode,
+        )
+
+    who = auth_user.username if auth_user else 'host'
+    ActivityService().log(
+        verb='item.claude_triage_enqueued',
+        target=locked_item,
+        actor=actor,
+        summary=(
+            f'Triage enqueued for {_provider_label(provider)} (job #{job.pk}, model={model}, '
             f'auth={auth_mode} via {who})'
         ),
     )

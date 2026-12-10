@@ -165,6 +165,9 @@ def derive_board_state(job: ClaudeQueueJob, hint_count=None) -> str:
 
     if job.completion_uncertain and not job.is_completion_confirmed:
         return UNCERTAIN
+    # A finished triage is read-only: there is no PR and nothing to merge.
+    if job.is_triage:
+        return DONE
     if job.pr_number and job.pr_state not in ('merged', 'closed'):
         return MERGE_MISSING
     # A PR closed without a merge can never be merged any more (there was no

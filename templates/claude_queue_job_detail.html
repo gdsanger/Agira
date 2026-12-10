@@ -21,6 +21,8 @@
                 &middot; {{ job.project.name }}
                 {% if job.is_review %}
                 &middot; Review
+                {% elif job.is_triage %}
+                &middot; Triage
                 {% endif %}
                 {% if job.is_epic_node %}
                 &middot; Epic-Knoten (setzt selbst nichts um)
