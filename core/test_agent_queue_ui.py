@@ -100,7 +100,7 @@ class AgentQueueUiTestCase(TestCase):
         ):
             self.assertContains(response, f'onclick="{call}"')
         self.assertContains(response, 'Umsetzung durch OpenAI')
-        self.assertContains(response, 'Automatik (aktuell: OpenAI Codex)')
+        self.assertContains(response, 'Standard (Claude)')
 
     def test_detail_model_select_matches_provider(self):
         item = self.item(implementation_provider='openai', suggested_model='gpt-6.2-sol')
@@ -151,13 +151,13 @@ class AgentQueueUiTestCase(TestCase):
         self.assertFalse(ClaudeQueueJob.objects.exists())
 
     @override_settings(OPENAI_API_KEY='sk-test')
-    def test_review_view_default_is_other_provider(self):
+    def test_review_view_default_is_claude(self):
         item = self.item(status=ItemStatus.TESTING, pr=True)
-        self.job(item, 'claude')
+        self.job(item, 'openai')
         response = self.client.post(reverse('item-claude-review', args=[item.id]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            ClaudeQueueJob.objects.get(item=item, kind='review').provider, 'openai',
+            ClaudeQueueJob.objects.get(item=item, kind='review').provider, 'claude',
         )
 
     def test_review_view_explicit_claude_overrides_rule(self):

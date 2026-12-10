@@ -38,8 +38,8 @@ Mit `OPENAI_REQUIRE_USER_CREDENTIALS=true` ist nur der persönliche Key erlaubt.
   Button „Umsetzung durch …“; die Wahl wird am Item gemerkt. Das Modell kommt aus
   den OpenAI-Modellen (`OpenAIQueueJobModel`, Default `gpt-6.2-sol`); ein Modell
   des anderen Providers wird durch den Default ersetzt.
-- **Review:** `Item.review_provider`; leer = der **andere** Provider als bei der
-  letzten sauberen Umsetzung (`provider_rule.effective_review_provider`). Details
+- **Review:** `Item.review_provider`; leer = Standard **Claude**
+  (`provider_rule.effective_review_provider`). Details
   in [`CLAUDE_REVIEW_WORKFLOW.md`](CLAUDE_REVIEW_WORKFLOW.md).
 - **Epic:** Der Epic-Knoten trägt den Provider; die Kette übernimmt ihn für alle
   Einträge (`create_sub_issue_job`). Gate, Merge und Stopp-Regeln sind

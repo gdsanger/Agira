@@ -993,8 +993,7 @@ class Item(models.Model):
         help_text=_('AI-suggested Claude model for automated processing. A suggestion, not a gate — overridable in the UI.'),
     )
     # Provider selection (#1297). ``implementation_provider`` drives the code run;
-    # ``review_provider`` blank = automatic ("the other one than the
-    # implementation", resolved when the review is enqueued).
+    # ``review_provider`` blank = default (Claude, #1472).
     implementation_provider = models.CharField(
         max_length=20,
         choices=AgentProvider.choices,
@@ -1006,7 +1005,7 @@ class Item(models.Model):
         choices=AgentProvider.choices,
         blank=True,
         default='',
-        help_text=_('Coding agent for the review; empty = automatic (the one that did not implement)'),
+        help_text=_('Coding agent for the review; empty = default (Claude)'),
     )
     # Which credential a Claude run for this item is billed to (#1083). Default
     # is the subscription: the quota is already paid for, so pay-per-use has to

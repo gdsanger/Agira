@@ -22,10 +22,7 @@ from core.services.claude_queue.enqueue import (
     enqueue_item_for_claude,
     enqueue_review_for_claude,
 )
-from core.services.claude_queue.provider_rule import (
-    effective_review_provider,
-    other_provider,
-)
+from core.services.claude_queue.provider_rule import effective_review_provider
 
 CLAUDE, OPENAI = AgentProvider.CLAUDE, AgentProvider.OPENAI
 
@@ -55,58 +52,55 @@ class ProviderTestBase(TestCase):
 
 
 class EffectiveReviewProviderTests(ProviderTestBase):
-    def test_other_provider(self):
-        self.assertEqual(other_provider(CLAUDE), OPENAI)
-        self.assertEqual(other_provider(OPENAI), CLAUDE)
-
-    def test_no_run_uses_other_than_implementation_provider(self):
-        self.assertEqual(effective_review_provider(self.make_item()), OPENAI)
+    def test_default_is_claude_without_run(self):
+        self.assertEqual(effective_review_provider(self.make_item()), CLAUDE)
         self.assertEqual(
             effective_review_provider(self.make_item(implementation_provider=OPENAI)), CLAUDE,
         )
 
-    def test_explicit_review_provider_wins(self):
-        item = self.make_item(implementation_provider=CLAUDE, review_provider=CLAUDE)
-        self.assertEqual(effective_review_provider(item), CLAUDE)
-
-    def test_last_successful_implementation_decides(self):
-        # implementation_provider says Claude, but OpenAI actually did the work.
-        item = self.make_item(implementation_provider=CLAUDE)
-        self.make_job(item, OPENAI)
-        self.assertEqual(effective_review_provider(item), CLAUDE)
-
-    def test_newest_successful_run_counts(self):
+    def test_default_is_claude_after_claude_implementation(self):
         item = self.make_item()
         self.make_job(item, CLAUDE)
+        self.assertEqual(effective_review_provider(item), CLAUDE)
+
+    def test_default_is_claude_after_openai_implementation(self):
+        item = self.make_item()
         self.make_job(item, OPENAI)
         self.assertEqual(effective_review_provider(item), CLAUDE)
 
-    def test_failed_review_epic_and_uncertain_runs_are_ignored(self):
-        item = self.make_item(implementation_provider=CLAUDE)
-        self.make_job(item, OPENAI, status=ClaudeQueueJobStatus.FAILED)
-        self.make_job(item, OPENAI, kind=ClaudeQueueJobKind.REVIEW)
-        self.make_job(item, OPENAI, kind=ClaudeQueueJobKind.EPIC)
-        self.make_job(item, OPENAI, completion_uncertain=True)
+    def test_explicit_openai_override_wins(self):
+        item = self.make_item(implementation_provider=OPENAI, review_provider=OPENAI)
+        self.make_job(item, OPENAI)
         self.assertEqual(effective_review_provider(item), OPENAI)
+
+    def test_explicit_claude_override_wins(self):
+        item = self.make_item(review_provider=CLAUDE)
+        self.assertEqual(effective_review_provider(item), CLAUDE)
 
 
 @override_settings(OPENAI_API_KEY='sk-test')
 class ReviewEnqueueProviderTests(ProviderTestBase):
-    def test_claude_implementation_gets_openai_review(self):
+    def test_default_review_is_claude_after_claude_implementation(self):
         item = self.make_item()
         self.make_job(item, CLAUDE)
         job, created = enqueue_review_for_claude(item)
         self.assertTrue(created)
-        self.assertEqual(job.provider, OPENAI)
-        self.assertEqual(job.model, 'gpt-6.2-sol')
-        self.assertEqual(job.auth_mode, ClaudeQueueJobAuthMode.API_KEY)
+        self.assertEqual(job.provider, CLAUDE)
+        self.assertEqual(job.model, 'sonnet')
 
-    def test_openai_implementation_gets_claude_review(self):
+    def test_default_review_is_claude_after_openai_implementation(self):
         item = self.make_item()
         self.make_job(item, OPENAI)
         job, _ = enqueue_review_for_claude(item)
         self.assertEqual(job.provider, CLAUDE)
         self.assertEqual(job.model, 'sonnet')
+
+    def test_item_override_openai(self):
+        item = self.make_item(review_provider=OPENAI)
+        job, _ = enqueue_review_for_claude(item)
+        self.assertEqual(job.provider, OPENAI)
+        self.assertEqual(job.model, 'gpt-6.2-sol')
+        self.assertEqual(job.auth_mode, ClaudeQueueJobAuthMode.API_KEY)
 
     def test_item_override_and_explicit_button_provider(self):
         item = self.make_item(review_provider=CLAUDE)

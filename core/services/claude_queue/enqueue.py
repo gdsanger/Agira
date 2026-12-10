@@ -364,8 +364,8 @@ def enqueue_review_for_claude(
                 f'gibt es nichts zu reviewen.'
             )
 
-        # Explicit provider (button) > item.review_provider > "the other one
-        # than the implementation" (see provider_rule).
+        # Explicit provider (button) > item.review_provider > Claude
+        # (see provider_rule).
         provider = _normalize_provider(
             provider or effective_review_provider(locked_item)
         )

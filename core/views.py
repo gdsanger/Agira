@@ -1456,7 +1456,7 @@ def _resolve_agent_providers(request, item):
     """Apply implementation/review provider from the form (#1300).
 
     Only valid provider slugs are taken; anything else keeps the current value.
-    An empty review provider means "automatic" and is valid.
+    An empty review provider means "default (Claude)" and is valid.
     """
     value = request.POST.get('implementation_provider', '').strip()
     if value in AgentProvider.values:
@@ -1660,8 +1660,7 @@ def item_claude_review(request, item_id):
     Only for items in Integrated/Testing with a linked PR. Does not change the
     item's status or description. An already active review job is returned
     instead of creating a second one. POST ``provider`` picks the reviewer;
-    without it the review rule applies (``item.review_provider``, else the other
-    provider than the implementation, #1300).
+    without it the review rule applies (``item.review_provider``, else Claude, #1472).
     """
     from core.services.claude_queue.credentials import (
         MissingClaudeCredential,

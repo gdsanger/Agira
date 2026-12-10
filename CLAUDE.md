@@ -90,8 +90,10 @@ Optionaler, read-only Review eines Items im Status `Integrated` oder
 - **Der Worker wendet das Urteil an:** Bericht-Kommentar, Statuswechsel und
   Folge-Issue entstehen deterministisch im Worker, nicht durch den Agenten.
 - **Review-Provider:** Ein explizit am Item gesetzter `review_provider` gilt.
-  Sonst reviewt der **andere** Provider als der, der zuletzt sauber umgesetzt
-  hat (ohne solchen Lauf: der andere als `implementation_provider`). Prompt,
+  Sonst reviewt **immer Claude**. OpenAI Codex nur per bewusster Auswahl
+  (`review_provider='openai'` am Item oder expliziter Provider beim Einreihen).
+  Begründung: Die frühere Kreuzlogik („anderer Provider als bei der
+  Umsetzung“) führte dazu, dass kaum ein Review bestand. Prompt,
   Schema, Parser und Anwendung des Urteils sind für beide Provider identisch.
 - **Schweregrade:** Jeder Eintrag in `deviations` hat `severity` ∈ {`major`,
   `minor`}. `major`: ein Kriterium ist fachlich nicht erreicht oder
