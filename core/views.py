@@ -45,6 +45,7 @@ from .services.storage import AttachmentStorageService
 from .services.storage.errors import AttachmentTooLarge
 from .services.agents import AgentService
 from .services.claude_queue.model_classifier import ModelClassifierService, suggest_model
+from .services.claude_queue.item_state import prefetch_agent_state
 from .services.mail import check_mail_trigger, prepare_mail_preview
 from .services.comments.mentions import extract_mentioned_user_ids
 from .services.change_policy_service import ChangePolicyService
@@ -477,7 +478,7 @@ def items_inbox(request):
     """Items Inbox page view."""
     items = Item.objects.filter(status=ItemStatus.INBOX).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-created_at')
+    ).prefetch_related(prefetch_agent_state()).order_by('-created_at')
     
     context = {
         'items': items,
@@ -489,7 +490,7 @@ def items_backlog(request):
     """Items Backlog page view."""
     items = Item.objects.filter(status=ItemStatus.BACKLOG).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-updated_at')
+    ).prefetch_related(prefetch_agent_state()).order_by('-updated_at')
     
     # Search filter
     q = request.GET.get('q', '')
@@ -523,7 +524,7 @@ def items_working(request):
     """Items Working page view."""
     items = Item.objects.filter(status=ItemStatus.WORKING).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-updated_at')
+    ).prefetch_related(prefetch_agent_state()).order_by('-updated_at')
     
     # Search filter
     q = request.GET.get('q', '')
@@ -557,7 +558,7 @@ def items_testing(request):
     """Items Testing page view."""
     items = Item.objects.filter(status=ItemStatus.TESTING).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
-    ).order_by('-updated_at')
+    ).prefetch_related(prefetch_agent_state()).order_by('-updated_at')
     
     # Search filter
     q = request.GET.get('q', '')

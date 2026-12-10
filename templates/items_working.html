@@ -65,6 +65,7 @@
                 </td>
                 <td>
                     <a href="{% url 'item-detail' item.id %}"><strong>{{ item.title }}</strong></a>
+                    {% include "partials/item_agent_state_badge.html" %}
                     {% if item.description %}
                     <br><small class="text-muted">{{ item.description|truncatewords:15 }}</small>
                     {% endif %}

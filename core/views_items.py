@@ -20,6 +20,7 @@ from .tables import ItemTable, LIST_INLINE_FIELDS, render_item_list_field_cell
 from .models import AGENT_MODEL_CHOICES
 from .filters import ItemFilter, KanbanFilter
 from .services.workflow import ItemWorkflowGuard
+from .services.claude_queue.item_state import prefetch_agent_state
 from .visibility import scope_items
 
 
@@ -196,7 +197,7 @@ class StatusItemListView(LoginRequiredMixin, SingleTableMixin, FilterView):
             Item.objects.filter(status=self.item_status), self.request.user
         ).select_related(
             'project', 'type', 'organisation', 'requester', 'assigned_to', 'responsible'
-        ).annotate(comment_count=Count('comments'))
+        ).prefetch_related(prefetch_agent_state()).annotate(comment_count=Count('comments'))
 
         return queryset
     
@@ -368,7 +369,7 @@ class UserScopedItemListView(LoginRequiredMixin, SingleTableMixin, FilterView):
             status=ItemStatus.CLOSED
         ).select_related(
             'project', 'type', 'organisation', 'requester', 'assigned_to', 'responsible'
-        ).annotate(comment_count=Count('comments'))
+        ).prefetch_related(prefetch_agent_state()).annotate(comment_count=Count('comments'))
 
         return queryset
 
@@ -477,7 +478,7 @@ class ItemsKanbanView(LoginRequiredMixin, FilterView):
             Item.objects.all(), self.request.user
         ).exclude(status=ItemStatus.CLOSED).select_related(
             'project', 'type', 'organisation', 'requester', 'assigned_to', 'solution_release'
-        ).prefetch_related('external_mappings').annotate(comment_count=Count('comments'))
+        ).prefetch_related('external_mappings', prefetch_agent_state()).annotate(comment_count=Count('comments'))
 
         return queryset
     

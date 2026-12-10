@@ -4,6 +4,7 @@ Django tables for Item model.
 import django_tables2 as tables
 from django.template.loader import render_to_string
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.urls import reverse
 from .models import AGENT_MODEL_CHOICES, Item, ItemStatus, Release, User, UserRole
 
@@ -237,9 +238,10 @@ class ItemTable(ItemListColumnsMixin, tables.Table):
         """
         url = reverse('item-detail', kwargs={'item_id': record.id})
         title_html = format_html(
-            '<a href="{}" class="text-decoration-none"><strong>{}</strong></a>',
+            '<a href="{}" class="text-decoration-none"><strong>{}</strong></a> {}',
             url,
-            record.title
+            record.title,
+            mark_safe(render_to_string('partials/item_agent_state_badge.html', {'item': record}).strip()),
         )
         
         if record.description:

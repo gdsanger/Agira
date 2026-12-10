@@ -5,6 +5,10 @@ import django_filters
 from django import forms
 from functools import cached_property
 from .models import Item, Project, ItemType, Organisation, User, Release
+from .services.claude_queue.item_state import (
+    FILTER_CHOICES as AGENT_STATUS_FILTER_CHOICES,
+    item_ids_for_filter,
+)
 from .visibility import visible_projects_for
 
 
@@ -78,9 +82,23 @@ class ItemFilter(UserScopedProjectChoiceMixin, django_filters.FilterSet):
         widget=forms.Select(attrs={'class': 'form-select'})
     )
     
+    # Agent status filter (derived from the newest queue job)
+    agent_status = django_filters.ChoiceFilter(
+        choices=AGENT_STATUS_FILTER_CHOICES,
+        method='filter_agent_status',
+        label='Agent-Status',
+        empty_label='Alle',
+        widget=forms.Select(attrs={'class': 'form-select'})
+    )
+
     class Meta:
         model = Item
-        fields = ['q', 'project', 'type', 'organisation', 'requester', 'assigned_to']
+        fields = ['q', 'project', 'type', 'organisation', 'requester', 'assigned_to', 'agent_status']
+
+    def filter_agent_status(self, queryset, name, value):
+        if value:
+            return queryset.filter(pk__in=item_ids_for_filter(value))
+        return queryset
     
     def filter_search(self, queryset, name, value):
         """
