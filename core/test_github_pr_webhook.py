@@ -569,3 +569,116 @@ class EpicChainWebhookNudgeTests(EpicMergeWebhookTestCase):
         self.assertEqual(response.status_code, 200)
         self.data_model.refresh_from_db()
         self.assertEqual(self.data_model.status, ItemStatus.INTEGRATED)
+
+
+ENQUEUE = 'core.services.claude_queue.enqueue'
+
+
+def _stub_credentials():
+    """Skip credential/model resolution; the guards and job creation stay real."""
+    from contextlib import ExitStack
+    stack = ExitStack()
+    stack.enter_context(patch(f'{ENQUEUE}._resolve_run_auth', return_value='subscription'))
+    stack.enter_context(patch(f'{ENQUEUE}.resolve_credential_user', return_value=None))
+    stack.enter_context(patch(f'{ENQUEUE}._check_credential'))
+    stack.enter_context(patch(f'{ENQUEUE}._resolve_run_model', return_value=''))
+    return stack
+
+
+class AutoReviewAfterMergeTests(EpicMergeWebhookTestCase):
+    """The review is enqueued automatically after a merge to the trunk (#1471)."""
+
+    def setUp(self):
+        super().setUp()
+        self.project.auto_review_after_merge = True
+        self.project.save()
+        self.single = Item.objects.create(
+            project=self.project, title='Einzel', type=self.item_type,
+            status=ItemStatus.WORKING,
+        )
+        self.single_mapping = ExternalIssueMapping.objects.create(
+            item=self.single, github_id=8001, number=80, kind=ExternalIssueKind.PR,
+            state='open', html_url='https://github.com/testowner/testrepo/pull/80',
+        )
+        self.epic_mapping = ExternalIssueMapping.objects.create(
+            item=self.epic, github_id=7999, number=69, kind=ExternalIssueKind.PR,
+            state="open", html_url="https://github.com/testowner/testrepo/pull/69",
+        )
+
+    def _merge(self, mapping, base='main'):
+        with _stub_credentials(), self.captureOnCommitCallbacks(execute=True):
+            return self._post(pr_payload(
+                github_id=mapping.github_id, number=mapping.number,
+                merged=True, state='closed', base=base,
+            ))
+
+    def _merge_failing(self, error):
+        with patch(f'{ENQUEUE}.enqueue_review_for_claude', side_effect=error):
+            with self.captureOnCommitCallbacks(execute=True):
+                return self._post(pr_payload(
+                    github_id=self.single_mapping.github_id,
+                    number=self.single_mapping.number,
+                    merged=True, state='closed', base='main',
+                ))
+
+    def _reviews(self, item):
+        return ClaudeQueueJob.objects.filter(item=item, kind='review')
+
+    def _activities(self, item, verb):
+        from core.models import Activity
+        return Activity.objects.filter(target_object_id=item.id, verb=verb)
+
+    def test_single_issue_merge_enqueues_one_review(self):
+        response = self._merge(self.single_mapping)
+        self.assertEqual(response.status_code, 200)
+        self.single.refresh_from_db()
+        self.assertEqual(self.single.status, ItemStatus.TESTING)
+        jobs = self._reviews(self.single)
+        self.assertEqual(jobs.count(), 1)
+        self.assertEqual(jobs.get().status, 'queued')
+        self.assertEqual(self._activities(self.single, 'item.auto_review_enqueued').count(), 1)
+
+    def test_switch_off_enqueues_nothing(self):
+        self.project.auto_review_after_merge = False
+        self.project.save()
+        self._merge(self.single_mapping)
+        self.assertEqual(self._reviews(self.single).count(), 0)
+
+    def test_redelivered_merge_keeps_one_review(self):
+        self._merge(self.single_mapping)
+        self._merge(self.single_mapping)
+        self.assertEqual(self._reviews(self.single).count(), 1)
+
+    def test_sub_issue_merge_into_epic_branch_enqueues_nothing(self):
+        with patch('core.services.github.service.ensure_epic_pr'):
+            with _stub_credentials(), self.captureOnCommitCallbacks(execute=True):
+                self._merge_sub_issue(self.data_model)
+        self.data_model.refresh_from_db()
+        self.assertEqual(self.data_model.status, ItemStatus.INTEGRATED)
+        self.assertEqual(ClaudeQueueJob.objects.filter(kind='review').count(), 0)
+
+    def test_epic_pr_merge_reviews_epic_only(self):
+        for sub in (self.data_model, self.ui):
+            sub.status = ItemStatus.INTEGRATED
+            sub.save()
+        self._merge(self.epic_mapping)
+        self.ui.refresh_from_db()
+        self.assertEqual(self.ui.status, ItemStatus.TESTING)
+        self.assertEqual(self._reviews(self.epic).count(), 1)
+        self.assertEqual(self._reviews(self.data_model).count(), 0)
+        self.assertEqual(self._reviews(self.ui).count(), 0)
+
+    def test_enqueue_failure_never_fails_the_webhook(self):
+        response = self._merge_failing(RuntimeError('boom'))
+        self.assertEqual(response.status_code, 200)
+        self.single.refresh_from_db()
+        self.assertEqual(self.single.status, ItemStatus.TESTING)
+        failed = self._activities(self.single, 'item.auto_review_failed')
+        self.assertEqual(failed.count(), 1)
+        self.assertIn('boom', failed.get().summary)
+
+    def test_review_not_allowed_is_recorded(self):
+        from core.services.claude_queue.enqueue import ReviewNotAllowed
+        response = self._merge_failing(ReviewNotAllowed('nein'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._activities(self.single, 'item.auto_review_failed').count(), 1)

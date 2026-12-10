@@ -501,6 +501,10 @@ class Project(models.Model):
         default=False,
         help_text=_('Automatically enqueue Backlog items for implementation when the readiness check finds no open questions.'),
     )
+    auto_review_after_merge = models.BooleanField(
+        default=False,
+        help_text=_('Automatically enqueue a read-only review when a PR merged into the default branch moves an item to Testing.'),
+    )
     clients = models.ManyToManyField(Organisation, blank=True, related_name='projects')
     # Which users this project is relevant for (#1248). Deliberately a plain
     # visibility filter, not a permission: it decides what the UserUI *offers*

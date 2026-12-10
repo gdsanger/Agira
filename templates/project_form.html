@@ -129,6 +129,20 @@
                             </div>
                             <div class="form-text">Ist die Prüfung ohne offene Fragen, wird das Item sofort in die Agent Queue eingereiht (nicht bei Sub-Issues eines Epics und nicht bei offenem PR).</div>
                         </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="auto_review_after_merge" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="auto_review_after_merge"
+                                       name="auto_review_after_merge"
+                                       value="1"
+                                       {% if project and project.auto_review_after_merge %}checked{% endif %}>
+                                <label class="form-check-label" for="auto_review_after_merge">Review nach Merge nach main automatisch einreihen</label>
+                            </div>
+                            <div class="form-text">Wechselt ein Item durch den Merge in den Trunk auf „Testing“, wird ein read-only Review eingereiht (nicht für Sub-Issues eines Epics).</div>
+                        </div>
                     </div>
                 </div>
             </div>

@@ -299,6 +299,7 @@ def project_create(request):
             auto_triage='1' in request.POST.getlist('auto_triage'),
             auto_readiness='1' in request.POST.getlist('auto_readiness'),
             auto_implement_ready='1' in request.POST.getlist('auto_implement_ready'),
+            auto_review_after_merge='1' in request.POST.getlist('auto_review_after_merge'),
         )
         # Whoever creates a project obviously works on it, so assign them right
         # away (#1248) — otherwise the redirect below would land on a project
@@ -345,6 +346,8 @@ def project_edit(request, id):
             project.auto_readiness = '1' in request.POST.getlist('auto_readiness')
         if 'auto_implement_ready' in request.POST:
             project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
+        if 'auto_review_after_merge' in request.POST:
+            project.auto_review_after_merge = '1' in request.POST.getlist('auto_review_after_merge')
         project.save()
         
         return JsonResponse({
@@ -6135,6 +6138,8 @@ def project_update(request, id):
             project.auto_readiness = '1' in request.POST.getlist('auto_readiness')
         if 'auto_implement_ready' in request.POST:
             project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
+        if 'auto_review_after_merge' in request.POST:
+            project.auto_review_after_merge = '1' in request.POST.getlist('auto_review_after_merge')
         project.save()
         return JsonResponse({'success': True, 'message': 'Project updated successfully'})
     except Exception as e:
