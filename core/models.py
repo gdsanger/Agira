@@ -1227,6 +1227,45 @@ class ItemStatusChange(models.Model):
         return f"#{self.item_id}: {self.from_status or '∅'} → {self.to_status} @ {self.changed_at}"
 
 
+class FindingSource(models.TextChoices):
+    RULE = 'rule', _('Rule')
+    AI = 'ai', _('AI')
+
+
+class LifecycleFinding(models.Model):
+    """A watchdog finding about a stalled or inconsistent item (#1473).
+
+    At most one open finding (``resolved_at IS NULL``) per ``(item, rule)``:
+    the watchdog refreshes ``last_seen_at`` while the condition holds and sets
+    ``resolved_at`` once it is gone. A recurrence opens a new finding.
+    """
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='lifecycle_findings')
+    rule = models.CharField(max_length=50, help_text=_('Rule key, e.g. inbox_stale'))
+    source = models.CharField(max_length=10, choices=FindingSource.choices, default=FindingSource.RULE)
+    summary = models.TextField(help_text=_('What was found'))
+    recommendation = models.TextField(help_text=_('Recommended next step'))
+    first_seen_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    comment = models.ForeignKey(
+        'ItemComment', on_delete=models.SET_NULL, null=True, blank=True, related_name='lifecycle_findings',
+        help_text=_('Internal note written when the finding was opened'),
+    )
+
+    class Meta:
+        ordering = ['first_seen_at', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['item', 'rule'],
+                condition=models.Q(resolved_at__isnull=True),
+                name='unique_open_lifecycle_finding_per_item_rule',
+            ),
+        ]
+
+    def __str__(self):
+        return f"#{self.item_id}: {self.rule}"
+
+
 class ItemStatusSnapshot(models.Model):
     """Number of open items per project and status at a report's cut-off.
 

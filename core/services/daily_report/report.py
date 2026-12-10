@@ -30,7 +30,8 @@ from django.db.models import Min
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import Item, ItemStatus, ItemStatusChange, ItemStatusSnapshot, User
+from core.models import Item, ItemStatus, ItemStatusChange, ItemStatusSnapshot, LifecycleFinding, User
+from core.services.watchdog.config import RULE_LABELS
 
 OPEN_STATUSES = [
     ItemStatus.INBOX,
@@ -249,6 +250,16 @@ class ItemLine:
 
 
 @dataclass
+class FindingLine:
+    item_id: int
+    title: str
+    url: str
+    since: datetime
+    recommendation: str
+    summary: str
+
+
+@dataclass
 class PersonCount:
     name: str
     total: int
@@ -281,6 +292,8 @@ class DailyReport:
     trend: List[TrendDay]
     trend_has_gaps: bool
     history_start: Optional[datetime]
+    # Open watchdog findings (#1473) as ``(rule label, lines)``, in rule order.
+    watchdog_findings: List[tuple] = field(default_factory=list)
 
     @property
     def subject(self) -> str:
@@ -327,6 +340,24 @@ def _person_counts(states, key: str, statuses, placeholder: str, users) -> List[
         ))
     # People by workload; the placeholder row always last so it stands out.
     return sorted(result, key=lambda p: (p.is_placeholder, -p.total, p.name.lower()))
+
+
+def _watchdog_findings(project_ids=None) -> List[tuple]:
+    """All open findings, grouped by rule in the order of ``RULE_LABELS``."""
+    findings = (
+        LifecycleFinding.objects.filter(resolved_at__isnull=True)
+        .exclude(item__status=ItemStatus.CLOSED).select_related('item')
+        .order_by('first_seen_at', 'id')
+    )
+    if project_ids is not None:
+        findings = findings.filter(item__project_id__in=project_ids)
+    grouped = defaultdict(list)
+    for f in findings:
+        grouped[f.rule].append(FindingLine(
+            f.item_id, f.item.title, item_url(f.item_id), f.first_seen_at, f.recommendation, f.summary,
+        ))
+    order = list(RULE_LABELS) + sorted(set(grouped) - set(RULE_LABELS))
+    return [(RULE_LABELS.get(rule, rule), grouped[rule]) for rule in order if grouped.get(rule)]
 
 
 def build_report(report_date: date, now: Optional[datetime] = None, project_ids=None) -> DailyReport:
@@ -423,4 +454,5 @@ def build_report(report_date: date, now: Optional[datetime] = None, project_ids=
         trend=trend,
         trend_has_gaps=trend_has_gaps,
         history_start=tracking_start,
+        watchdog_findings=_watchdog_findings(project_ids),
     )

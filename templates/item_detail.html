@@ -174,6 +174,17 @@
 {% endfor %}
 {% endif %}
 
+{% if lifecycle_findings %}
+<div class="alert alert-warning" role="alert" id="watchdog-findings">
+    <strong>Watchdog</strong>
+    <ul class="mb-0">
+        {% for finding in lifecycle_findings %}
+        <li>{{ finding.summary }} <em>Empfehlung: {{ finding.recommendation }}</em> <small class="text-muted">(seit {{ finding.first_seen_at|date:"d.m.Y" }})</small></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
 <div class="page-header item-detail-header d-flex justify-content-between align-items-start flex-wrap gap-2">
     <div class="item-detail-title-block">
         <input type="text"

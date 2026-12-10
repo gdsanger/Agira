@@ -12,7 +12,7 @@ from .models import (
     ExternalIssueKind, MailTemplate, OrganisationEmbedProject,
     IssueOpenQuestion, IssueStandardAnswer, GlobalSettings, SystemSetting,
     IssueBlueprintCategory, IssueBlueprint,
-    ClaudeQueueJob
+    ClaudeQueueJob, LifecycleFinding
 )
 from core.services.github.service import GitHubService
 from core.services.integrations.base import IntegrationError
@@ -486,6 +486,14 @@ class ItemStatusChangeAdmin(admin.ModelAdmin):
     search_fields = ['item__title', 'item__id']
     raw_id_fields = ['item', 'changed_by']
     date_hierarchy = 'changed_at'
+
+
+@admin.register(LifecycleFinding)
+class LifecycleFindingAdmin(admin.ModelAdmin):
+    list_display = ['item', 'rule', 'source', 'first_seen_at', 'last_seen_at', 'resolved_at']
+    list_filter = ['rule', 'source', 'resolved_at']
+    search_fields = ['item__title', 'item__id', 'summary']
+    raw_id_fields = ['item', 'comment']
 
 
 @admin.register(ItemStatusSnapshot)
