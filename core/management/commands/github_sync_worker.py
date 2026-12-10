@@ -163,6 +163,14 @@ class Command(BaseCommand):
                             )
                         )
 
+        # Reconcile open PR mappings whose webhook may have gone missing
+        pr_stats = self._sync_pr_mappings(
+            github_service,
+            project_id=project_id,
+            batch_size=batch_size,
+            dry_run=dry_run,
+        )
+
         # Print summary
         self.stdout.write("\n" + "=" * 60)
         self.stdout.write(self.style.SUCCESS("Sync Summary:"))
@@ -173,13 +181,94 @@ class Command(BaseCommand):
             self.stdout.write(f"  Objects pushed to Weaviate: {weaviate_pushed_count}")
             if error_count > 0:
                 self.stdout.write(self.style.ERROR(f"  Errors: {error_count}"))
-        
+        self.stdout.write(f"  PRs reconciled: {pr_stats['synced']}/{pr_stats['total']}")
+        self.stdout.write(f"  PR merges detected: {pr_stats['merged']}")
+        if pr_stats['errors'] > 0:
+            self.stdout.write(self.style.ERROR(f"  PR errors: {pr_stats['errors']}"))
+
         self.stdout.write("=" * 60)
 
         if dry_run:
             self.stdout.write(self.style.WARNING('\nDRY RUN - No changes were made'))
         else:
             self.stdout.write(self.style.SUCCESS('\n✓ GitHub sync completed successfully'))
+
+    def _sync_pr_mappings(
+        self,
+        github_service: GitHubService,
+        project_id: Optional[int] = None,
+        batch_size: int = 50,
+        dry_run: bool = False,
+    ) -> Dict[str, int]:
+        """
+        Reconcile PR mappings that are still open with GitHub.
+
+        The ``pull_request`` webhook is the normal way PR state arrives; this
+        catches up when a delivery got lost. It reuses the webhook code path
+        (``apply_pr_state_from_github``), so status change, PR description,
+        job mirroring and epic chain behave identically. Terminal mappings
+        (merged/closed) and Closed items are never queried.
+
+        Returns:
+            Dictionary with ``total``, ``synced``, ``merged`` and ``errors``.
+        """
+        stats = {'total': 0, 'synced': 0, 'merged': 0, 'errors': 0}
+
+        self.stdout.write("\n" + "-" * 60)
+        self.stdout.write("Reconciling open PR mappings")
+
+        queryset = ExternalIssueMapping.objects.select_related('item', 'item__project').filter(
+            kind=ExternalIssueKind.PR,
+        ).exclude(
+            state__in=('merged', 'closed'),
+        ).exclude(
+            item__status=ItemStatus.CLOSED,
+        ).order_by('id')
+        if project_id:
+            queryset = queryset.filter(item__project_id=project_id)
+
+        # Materialise ids up front: reconciled rows leave the filter (state
+        # becomes merged), which would shift slice offsets between batches.
+        mapping_ids = list(queryset.values_list('id', flat=True))
+        stats['total'] = len(mapping_ids)
+        self.stdout.write(f"Found {stats['total']} open PR mappings to reconcile")
+
+        for batch_start in range(0, stats['total'], batch_size):
+            batch_ids = mapping_ids[batch_start:batch_start + batch_size]
+            mappings = {m.id: m for m in queryset.filter(id__in=batch_ids)}
+            for mapping_id in batch_ids:
+                mapping = mappings.get(mapping_id)
+                if mapping is None:
+                    continue
+                try:
+                    if dry_run:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"  [DRY RUN] Would reconcile PR #{mapping.number} "
+                                f"(Item #{mapping.item_id}, state {mapping.state})"
+                            )
+                        )
+                        stats['synced'] += 1
+                        continue
+
+                    outcome = github_service.apply_pr_state_from_github(mapping.item, mapping.number)
+                    stats['synced'] += 1
+                    old_state = outcome.get('old_state')
+                    new_state = outcome.get('new_state')
+                    self.stdout.write(f"  PR #{mapping.number}: {old_state} → {new_state}")
+                    if new_state == 'merged' and old_state != 'merged':
+                        stats['merged'] += 1
+                except Exception as e:
+                    stats['errors'] += 1
+                    logger.error(
+                        f"Error reconciling PR mapping {mapping.id} (PR #{mapping.number}): {e}",
+                        exc_info=True,
+                    )
+                    self.stdout.write(
+                        self.style.ERROR(f"  ✗ Error reconciling PR #{mapping.number}: {e}")
+                    )
+
+        return stats
 
     def _sync_mapping(
         self,
