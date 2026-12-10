@@ -1658,11 +1658,11 @@
     // instead of a single run (#1079) — the wording says which one you get.
     const AGENT_LABELS = {claude: 'Claude Code', openai: 'OpenAI Codex'};
 
-    function postProvider(url, provider) {
+    function postProvider(url, provider, extra) {
         return fetch(url, {
             method: 'POST',
             headers: {'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value},
-            body: new URLSearchParams({provider: provider}),
+            body: new URLSearchParams(Object.assign({provider: provider}, extra || {})),
         }).then(response => response.json());
     }
 
@@ -1676,23 +1676,36 @@
         const confirmText = 'Umsetzung durch ' + agent + ' starten? Das Item wird auf "Working" gesetzt und ein Job eingereiht.';
         {% endif %}
         if (confirm(confirmText)) {
-            postProvider('{% url 'item-claude-enqueue' item.id %}', provider)
-            .then(data => {
-                if (data.success) {
-                    showToast('success', data.message || 'An ' + agent + ' übergeben.');
-                    if (!data.no_change) {
-                        setTimeout(() => {
-                            window.location.reload();
-                        }, 1000);
-                    }
-                } else {
-                    showToast('error', data.error || 'Übergabe an ' + agent + ' fehlgeschlagen.');
-                }
-            })
-            .catch(error => {
-                showToast('error', 'Ein Fehler ist beim Übergeben an ' + agent + ' aufgetreten.');
-            });
+            submitEnqueue(provider, {});
         }
+    }
+
+    function submitEnqueue(provider, extra) {
+        const agent = AGENT_LABELS[provider];
+        postProvider('{% url 'item-claude-enqueue' item.id %}', provider, extra)
+        .then(data => {
+            if (!data.success && data.open_pr) {
+                // Open PR (#1466): show the hint, let the user override explicitly.
+                showToast('error', data.error);
+                if (confirm(data.error + '\n\nTrotzdem einreihen?')) {
+                    submitEnqueue(provider, {allow_with_open_pr: '1'});
+                }
+                return;
+            }
+            if (data.success) {
+                showToast('success', data.message || 'An ' + agent + ' übergeben.');
+                if (!data.no_change) {
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1000);
+                }
+            } else {
+                showToast('error', data.error || 'Übergabe an ' + agent + ' fehlgeschlagen.');
+            }
+        })
+        .catch(error => {
+            showToast('error', 'Ein Fehler ist beim Übergeben an ' + agent + ' aufgetreten.');
+        });
     }
 
     // Review durch Claude/OpenAI: enqueues a read-only review job (#1287, #1300).

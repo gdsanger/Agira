@@ -1780,6 +1780,7 @@ def item_claude_enqueue(request, item_id):
     )
     from core.services.claude_queue.enqueue import (
         InvalidClaudeModel,
+        OpenPullRequestExists,
         SubIssueOutsideEpic,
         enqueue_epic_for_claude,
         enqueue_item_for_claude,
@@ -1794,9 +1795,22 @@ def item_claude_enqueue(request, item_id):
             'error': 'Cannot enqueue a closed item for the agent queue.',
         }, status=400)
 
-    enqueue = enqueue_epic_for_claude if is_epic(item) else enqueue_item_for_claude
+    kwargs = {}
+    if is_epic(item):
+        enqueue = enqueue_epic_for_claude
+    else:
+        enqueue = enqueue_item_for_claude
+        kwargs['allow_with_open_pr'] = request.POST.get('allow_with_open_pr') in ('1', 'true', 'True')
     try:
-        job, created = enqueue(item, actor=request.user, provider=_posted_provider(request))
+        job, created = enqueue(item, actor=request.user, provider=_posted_provider(request), **kwargs)
+    except OpenPullRequestExists as e:
+        # An open PR already exists (#1466): 409 so the UI can offer an
+        # explicit "Trotzdem einreihen".
+        return JsonResponse({
+            'success': False,
+            'error': str(e),
+            'open_pr': {'number': e.number, 'url': e.url},
+        }, status=409)
     except (MissingClaudeCredential, MissingOpenAICredential, InvalidClaudeModel, SubIssueOutsideEpic) as e:
         # All three are user-fixable situations, not server errors: a missing
         # credential, an unmapped model, or a sub-issue that must go through its
