@@ -300,6 +300,7 @@ def project_create(request):
             auto_readiness='1' in request.POST.getlist('auto_readiness'),
             auto_implement_ready='1' in request.POST.getlist('auto_implement_ready'),
             auto_review_after_merge='1' in request.POST.getlist('auto_review_after_merge'),
+            ai_watchdog='1' in request.POST.getlist('ai_watchdog'),
         )
         # Whoever creates a project obviously works on it, so assign them right
         # away (#1248) — otherwise the redirect below would land on a project
@@ -348,6 +349,8 @@ def project_edit(request, id):
             project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
         if 'auto_review_after_merge' in request.POST:
             project.auto_review_after_merge = '1' in request.POST.getlist('auto_review_after_merge')
+        if 'ai_watchdog' in request.POST:
+            project.ai_watchdog = '1' in request.POST.getlist('ai_watchdog')
         project.save()
         
         return JsonResponse({
@@ -6140,6 +6143,8 @@ def project_update(request, id):
             project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
         if 'auto_review_after_merge' in request.POST:
             project.auto_review_after_merge = '1' in request.POST.getlist('auto_review_after_merge')
+        if 'ai_watchdog' in request.POST:
+            project.ai_watchdog = '1' in request.POST.getlist('ai_watchdog')
         project.save()
         return JsonResponse({'success': True, 'message': 'Project updated successfully'})
     except Exception as e:
