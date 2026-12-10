@@ -177,6 +177,12 @@ class StatusItemListView(LoginRequiredMixin, SingleTableMixin, FilterView):
     # Page title and description for subclasses to override
     page_title = "Items"
     page_description = ""
+
+    def get_table_kwargs(self):
+        # The triage column only makes sense while items wait in the Inbox.
+        if self.item_status == ItemStatus.INBOX:
+            return {}
+        return {'exclude': ('triage',)}
     
     def get_queryset(self):
         """
@@ -211,6 +217,7 @@ class StatusItemListView(LoginRequiredMixin, SingleTableMixin, FilterView):
         context.update(bulk_action_context())
         context['page_title'] = self.page_title
         context['page_description'] = self.page_description
+        context['show_triage'] = self.item_status == ItemStatus.INBOX
         
         # Add distinct values for header filters
         context['distinct_values'] = self.get_distinct_values()
@@ -340,6 +347,9 @@ class UserScopedItemListView(LoginRequiredMixin, SingleTableMixin, FilterView):
 
     # Subclasses must set this to the field name ('assigned_to' or 'responsible')
     user_field = None
+
+    def get_table_kwargs(self):
+        return {'exclude': ('triage',)}
 
     # Page title and description for subclasses to override
     page_title = "Items"

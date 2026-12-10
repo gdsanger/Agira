@@ -1,5 +1,5 @@
 from django.shortcuts import render, get_object_or_404, redirect
-from django.http import HttpResponse, JsonResponse, Http404
+from django.http import HttpResponse, HttpResponseForbidden, JsonResponse, Http404
 from django.views.decorators.http import require_POST, require_http_methods
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
@@ -479,9 +479,14 @@ def items_inbox(request):
     items = Item.objects.filter(status=ItemStatus.INBOX).select_related(
         'project', 'type', 'organisation', 'requester', 'assigned_to'
     ).prefetch_related(prefetch_agent_state()).order_by('-created_at')
-    
+
+    only_unqualified = request.GET.get('qualification') == 'unqualified'
+    if only_unqualified:
+        items = items.filter(qualified_at__isnull=True)
+
     context = {
         'items': items,
+        'only_unqualified': only_unqualified,
     }
     return render(request, 'items_inbox.html', context)
 
@@ -1283,6 +1288,17 @@ def item_status(request, item_id):
         'item': item
     })
 
+def _render_markdown_safe(text):
+    """Markdown -> bleach-sanitised HTML (same pipeline as other AI output)."""
+    if not text:
+        return ''
+    MARKDOWN_PARSER.reset()
+    html = MARKDOWN_PARSER.convert(text)
+    return mark_safe(bleach.clean(
+        html, tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRIBUTES, strip=True
+    ))
+
+
 @login_required
 def item_detail(request, item_id):
     """Item detail page with tabs."""
@@ -1379,6 +1395,11 @@ def item_detail(request, item_id):
             and item.external_mappings.filter(kind=ExternalIssueKind.PR).exists()
         ),
         **_review_override_context(item),
+        'can_requalify': request.user.role == UserRole.AGENT and (
+            item.status in (ItemStatus.REVIEW, ItemStatus.BACKLOG)
+            or (item.status == ItemStatus.INBOX and item.qualified_at is not None)
+        ),
+        'qualification_summary_html': _render_markdown_safe(item.qualification_summary),
     }
     return render(request, 'item_detail.html', context)
 
@@ -1532,6 +1553,24 @@ def item_update_field(request, item_id):
         return response
 
     return _feedback(result=result)
+
+
+@login_required
+@require_http_methods(["POST"])
+def item_requalify(request, item_id):
+    """Reset the triage marker so the item is assessed again ("Neu bewerten").
+
+    Only available for users with Agent role. Redirects back to the detail page.
+    """
+    item = get_object_or_404(Item, id=item_id)
+
+    if request.user.role != UserRole.AGENT:
+        return HttpResponseForbidden('Only users with Agent role can request a new triage.')
+
+    from .services.workflow.qualification import reset_qualification
+    reset_qualification(item, request.user)
+    messages.success(request, 'Das Item wurde zurück in die Inbox gestellt und wird neu bewertet.')
+    return redirect('item-detail', item_id=item.id)
 
 
 @login_required

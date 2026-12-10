@@ -91,9 +91,23 @@ class ItemFilter(UserScopedProjectChoiceMixin, django_filters.FilterSet):
         widget=forms.Select(attrs={'class': 'form-select'})
     )
 
+    # Triage filter (Inbox): items the triage has not assessed yet
+    qualification = django_filters.ChoiceFilter(
+        choices=[('unqualified', 'nicht bewertet')],
+        method='filter_qualification',
+        label='Triage',
+        empty_label='Alle',
+        widget=forms.Select(attrs={'class': 'form-select'})
+    )
+
     class Meta:
         model = Item
-        fields = ['q', 'project', 'type', 'organisation', 'requester', 'assigned_to', 'agent_status']
+        fields = ['q', 'project', 'type', 'organisation', 'requester', 'assigned_to', 'agent_status', 'qualification']
+
+    def filter_qualification(self, queryset, name, value):
+        if value == 'unqualified':
+            return queryset.filter(qualified_at__isnull=True)
+        return queryset
 
     def filter_agent_status(self, queryset, name, value):
         if value:

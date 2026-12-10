@@ -275,7 +275,7 @@ class ItemAdmin(admin.ModelAdmin):
     list_filter = ['project', 'status', 'type']
     search_fields = ['title', 'description']
     autocomplete_fields = ['project', 'parent', 'type', 'organisation', 'requester', 'assigned_to', 'solution_release']
-    readonly_fields = ['created_at', 'updated_at']
+    readonly_fields = ['created_at', 'updated_at', 'qualified_at', 'qualification_result', 'qualification_summary']
     inlines = [ExternalIssueMappingInline, ItemCommentInline, IssueOpenQuestionInline]
     actions = ['create_github_issue']
     
@@ -285,6 +285,7 @@ class ItemAdmin(admin.ModelAdmin):
         ('Relationships', {'fields': ('parent', 'epic_order', 'nodes', 'changes')}),
         ('Assignment', {'fields': ('organisation', 'requester', 'assigned_to', 'solution_release')}),
         ('Agent', {'fields': ('implementation_provider', 'review_provider')}),
+        ('Triage', {'fields': ('qualified_at', 'qualification_result', 'qualification_summary')}),
         ('Metadata', {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),
     )
     
