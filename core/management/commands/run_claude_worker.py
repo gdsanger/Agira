@@ -102,6 +102,10 @@ from core.services.claude_queue.credentials import (
 from core.services.claude_queue.providers import DEFAULT_PROVIDER, get_provider
 from core.services.claude_queue.providers.base import save_progress
 from core.services.claude_queue.providers.claude import ALLOWED_TOOLS  # noqa: F401
+from core.services.claude_queue.prompt_context import (
+    build_clarifications_section,
+    build_open_questions_section,
+)
 from core.services.claude_queue.epic import can_start, sub_issue_position
 from core.services.claude_queue.review_apply import apply_review_result
 from core.services.claude_queue.review import (
@@ -1874,6 +1878,12 @@ class Command(BaseCommand):
             parts += [item.description, '']
         if item.solution_description:
             parts += ['## Expected solution', item.solution_description, '']
+        for section in (
+            build_clarifications_section(item),
+            build_open_questions_section(item),
+        ):
+            if section:
+                parts += [section, '']
         parts.append(
             "Implement the change in this repository. Make focused edits and "
             "commit them to the current branch with git. Do not push."
