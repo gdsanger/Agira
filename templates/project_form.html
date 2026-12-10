@@ -143,6 +143,20 @@
                             </div>
                             <div class="form-text">Wechselt ein Item durch den Merge in den Trunk auf „Testing“, wird ein read-only Review eingereiht (nicht für Sub-Issues eines Epics).</div>
                         </div>
+                        <div class="col-12 mb-3">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="ai_watchdog" value="0">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       role="switch"
+                                       id="ai_watchdog"
+                                       name="ai_watchdog"
+                                       value="1"
+                                       {% if project and project.ai_watchdog %}checked{% endif %}>
+                                <label class="form-check-label" for="ai_watchdog">Offene Items per KI-Watchdog auf Unklarheiten prüfen</label>
+                            </div>
+                            <div class="form-text">Ein KI-Agent liest offene Items (Inbox, Backlog, Clarification, Working) und meldet unklare, widersprüchliche oder doppelte Items als Befund.</div>
+                        </div>
                     </div>
                 </div>
             </div>

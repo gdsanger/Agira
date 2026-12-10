@@ -16,6 +16,15 @@ RULE_WORKING_ORPHAN = 'working_orphan'
 RULE_JOB_FAILED_ITEM_WORKING = 'job_failed_item_working'
 RULE_PR_STATE_MISMATCH = 'pr_state_mismatch'
 
+# AI watchdog (#1474): rule key is ``ai_<kind>``.
+AI_CHECK_INTERVAL = timedelta(days=7)
+AI_KINDS = {
+    'unclear': 'KI: Unklare Beschreibung',
+    'contradictory': 'KI: Widersprüchlich',
+    'illogical': 'KI: Unlogisch',
+    'duplicate_suspect': 'KI: Verdacht auf Dublette',
+}
+
 # Display order of the rules (report, item detail) and their human labels.
 RULE_LABELS = {
     RULE_INBOX_STALE: 'Inbox liegt zu lange',
@@ -25,4 +34,5 @@ RULE_LABELS = {
     RULE_WORKING_ORPHAN: 'Working ohne Job und PR',
     RULE_JOB_FAILED_ITEM_WORKING: 'Job fehlgeschlagen, Item in Working',
     RULE_PR_STATE_MISMATCH: 'PR-Status von Job und GitHub weicht ab',
+    **{f'ai_{kind}': label for kind, label in AI_KINDS.items()},
 }

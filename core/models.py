@@ -505,6 +505,10 @@ class Project(models.Model):
         default=False,
         help_text=_('Automatically enqueue a read-only review when a PR merged into the default branch moves an item to Testing.'),
     )
+    ai_watchdog = models.BooleanField(
+        default=False,
+        help_text=_('Let the AI watchdog regularly read open items for unclear, contradictory or duplicate content.'),
+    )
     clients = models.ManyToManyField(Organisation, blank=True, related_name='projects')
     # Which users this project is relevant for (#1248). Deliberately a plain
     # visibility filter, not a permission: it decides what the UserUI *offers*
@@ -985,6 +989,11 @@ class Item(models.Model):
     readiness_result = models.CharField(
         max_length=20, blank=True, choices=ItemReadinessResult.choices,
         help_text=_('Outcome of the last readiness check'),
+    )
+    # Set via ``QuerySet.update`` so it never bumps ``updated_at``.
+    ai_watchdog_checked_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=_('When the AI watchdog last read this item; empty = never'),
     )
     suggested_model = models.CharField(
         max_length=20,
