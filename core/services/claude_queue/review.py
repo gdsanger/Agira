@@ -32,6 +32,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
+from core.services.claude_queue.prompt_context import build_clarifications_section
+
 VERDICT_PASS = 'pass'
 VERDICT_DEVIATIONS = 'deviations'
 VERDICT_UNCLEAR = 'unclear'
@@ -396,6 +398,9 @@ def build_review_prompt(
         parts += ['## Issue-Beschreibung und Akzeptanzkriterien', description, '']
     if item.solution_description:
         parts += ['## Erwartete Lösung', item.solution_description.strip(), '']
+    clarifications = build_clarifications_section(item)
+    if clarifications:
+        parts += [clarifications, '']
     parts += ['## PR-Text', pr_text.strip() or '(kein PR-Text vorhanden)', '']
     parts += ['## CI-Status des PR',
               checks.strip() or '(unbekannt – kein Beleg, aber auch kein Befund)', '']

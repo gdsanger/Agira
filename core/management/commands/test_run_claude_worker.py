@@ -1389,6 +1389,36 @@ class BuildPromptAndEnvTests(ClaudeWorkerTestBase):
         self.assertIn('## Test-Hinweise', prompt)
         self.assertIn('nicht X, weil Y', prompt)
 
+    def test_prompt_without_questions_has_no_question_sections(self):
+        prompt = Command()._build_prompt(self._item(self.project_a))
+
+        self.assertNotIn('Geklärte Fragen', prompt)
+        self.assertNotIn('Noch offene Fragen', prompt)
+
+    def test_prompt_includes_answered_and_open_questions_before_instructions(self):
+        from core.models import (
+            IssueOpenQuestion, OpenQuestionAnswerType, OpenQuestionStatus,
+        )
+        item = self._item(self.project_a)
+        item.solution_description = 'SOLUTION'
+        item.save()
+        IssueOpenQuestion.objects.create(
+            issue=item, question='Beantwortet?', status=OpenQuestionStatus.ANSWERED,
+            answer_type=OpenQuestionAnswerType.FREE_TEXT, answer_text='Ja')
+        IssueOpenQuestion.objects.create(
+            issue=item, question='Verworfen?', status=OpenQuestionStatus.DISMISSED)
+        IssueOpenQuestion.objects.create(
+            issue=item, question='Noch unklar?', status=OpenQuestionStatus.OPEN)
+
+        prompt = Command()._build_prompt(item)
+
+        self.assertIn('## Geklärte Fragen\n- **Frage:** Beantwortet?\n  **Antwort:** Ja', prompt)
+        self.assertNotIn('Verworfen?', prompt)
+        self.assertIn('## Noch offene Fragen\n- Noch unklar?', prompt)
+        self.assertLess(prompt.index('SOLUTION'), prompt.index('## Geklärte Fragen'))
+        self.assertLess(prompt.index('## Geklärte Fragen'), prompt.index('## Noch offene Fragen'))
+        self.assertLess(prompt.index('## Noch offene Fragen'), prompt.index('Implement the change'))
+
     def test_prompt_asks_for_the_red_tests_marker(self):
         prompt = Command()._build_prompt(self._item(self.project_a))
 
