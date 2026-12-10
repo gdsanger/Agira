@@ -699,6 +699,8 @@ class GitHubService(IntegrationBase):
             if to_status is not None:
                 self._transition_after_merge(item, to_status)
                 result['item_transitioned'] = True
+                if to_status == ItemStatus.TESTING:
+                    self._schedule_auto_review(item, result)
 
         if new_state == 'merged':
             if self._is_main(item, base_ref) and is_epic(item):
@@ -726,6 +728,36 @@ class GitHubService(IntegrationBase):
         # An unknown base is treated as the trunk — the pre-#1076 behaviour.
         # The trunk is the project's default branch (``main``, ``master``, ...).
         return not base_ref or base_ref == get_default_branch(item.project)
+
+    def _schedule_auto_review(self, item: Item, result: dict) -> None:
+        """Enqueue a read-only review once the Testing transition is committed.
+
+        Never raises: any failure is logged and recorded as an activity so the
+        webhook still answers successfully.
+        """
+        if not item.project.auto_review_after_merge:
+            return
+
+        def _enqueue():
+            try:
+                from core.services.claude_queue.enqueue import enqueue_review_for_claude
+                job, _created = enqueue_review_for_claude(item, actor=None)
+            except Exception as e:
+                logger.warning("Auto review for item %s not enqueued: %s", item.id, e)
+                self._log_activity(
+                    item=item,
+                    verb="item.auto_review_failed",
+                    summary=f"Automatisches Review nicht eingereiht: {e}",
+                )
+                return
+            result["auto_review_job_id"] = job.id
+            self._log_activity(
+                item=item,
+                verb="item.auto_review_enqueued",
+                summary=f"Automatisches Review eingereiht (Job #{job.id})",
+            )
+
+        transaction.on_commit(_enqueue)
 
     def _status_after_merge(self, item: Item, base_ref: str) -> Optional[str]:
         """The status a merged PR moves its Working item to, or None (#1076).
