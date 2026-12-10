@@ -80,6 +80,21 @@ class ReviewNotAllowed(ValueError):
     """
 
 
+class OpenPullRequestExists(ValueError):
+    """The item already has an open pull request (#1466).
+
+    Enqueueing it again would create a second branch and PR for the same task.
+    Raised before a job is created or the item is moved; the UI offers an
+    explicit "Trotzdem einreihen" (``allow_with_open_pr``). The message is
+    user-facing.
+    """
+
+    def __init__(self, message: str, *, number: int, url: str):
+        super().__init__(message)
+        self.number = number
+        self.url = url
+
+
 REVIEWABLE_STATUSES = (ItemStatus.INTEGRATED, ItemStatus.TESTING)
 
 
@@ -153,6 +168,7 @@ def _check_credential(auth_user, provider, auth_mode) -> None:
 
 def enqueue_item_for_claude(
     item: Item, *, actor=None, allow_api_key_fallback: bool = False, provider=None,
+    allow_with_open_pr: bool = False,
 ) -> tuple[ClaudeQueueJob, bool]:
     """Hand ``item`` off to the Claude queue.
 
@@ -170,6 +186,10 @@ def enqueue_item_for_claude(
     when the chosen mode has no usable credential, and :class:`InvalidClaudeModel`
     when the resolved model has no known CLI translation — both rejected at the
     button, before the item is moved, rather than a job that fails minutes later.
+
+    Raises :class:`OpenPullRequestExists` when the item has a PR mapping in
+    state ``open`` (#1466), unless ``allow_with_open_pr`` is set; an override is
+    logged as ``item.claude_enqueued_despite_open_pr``.
 
     Returns ``(job, created)``. ``created`` is False when the item already
     had a queued/running job — that job is returned unchanged instead of
@@ -193,6 +213,21 @@ def enqueue_item_for_claude(
         ).exclude(kind=ClaudeQueueJobKind.REVIEW).order_by('-created_at').first()
         if existing_job is not None:
             return existing_job, False
+
+        # A finished run whose PR is still open must not spawn a second branch
+        # and PR for the same task (#1466).
+        open_pr = locked_item.external_mappings.filter(
+            kind=ExternalIssueKind.PR, state='open',
+        ).order_by('number').first()
+        if open_pr is not None and not allow_with_open_pr:
+            raise OpenPullRequestExists(
+                f'Für Item #{locked_item.id} ist bereits der Pull Request '
+                f'#{open_pr.number} offen ({open_pr.html_url}). Ein erneutes '
+                f'Einreihen würde einen zweiten Branch und PR für dieselbe '
+                f'Aufgabe erzeugen.',
+                number=open_pr.number,
+                url=open_pr.html_url,
+            )
 
         # Re-triggering a halted sub-issue by hand must rejoin its chain, not
         # start a run beside it (#1079): the epic node reads the *newest* entry
@@ -265,6 +300,16 @@ def enqueue_item_for_claude(
             f'auth={auth_mode} via {who})'
         ),
     )
+    if open_pr is not None:
+        ActivityService().log(
+            verb='item.claude_enqueued_despite_open_pr',
+            target=locked_item,
+            actor=actor,
+            summary=(
+                f'Enqueued for {_provider_label(provider)} (job #{job.pk}) '
+                f'despite open PR #{open_pr.number}'
+            ),
+        )
     return job, True
 
 
