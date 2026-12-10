@@ -962,12 +962,12 @@
                                     hx-trigger="change"
                                     hx-target="#field-feedback-review_provider"
                                     hx-swap="innerHTML">
-                                <option value="" {% if not item.review_provider %}selected{% endif %}>Automatik (aktuell: {{ effective_review_provider_label }})</option>
+                                <option value="" {% if not item.review_provider %}selected{% endif %}>Standard (Claude)</option>
                                 {% for value, display in agent_provider_choices %}
                                 <option value="{{ value }}" {% if item.review_provider == value %}selected{% endif %}>{{ display }}</option>
                                 {% endfor %}
                             </select>
-                            <div class="form-text">Automatik = der jeweils andere Provider als bei der Umsetzung.</div>
+                            <div class="form-text">Standard = Claude. OpenAI nur per bewusster Auswahl.</div>
                             <div id="field-feedback-review_provider" class="mt-1"></div>
                         </div>
                         <div class="mb-3">
