@@ -87,6 +87,13 @@ class ItemQualificationResult(models.TextChoices):
     UNCLEAR = 'unclear', _('Bewertung unklar')
 
 
+class ItemReadinessResult(models.TextChoices):
+    """Outcome of the agent readiness check of a Backlog item."""
+    READY = 'ready', _('Bereit')
+    QUESTIONS = 'questions', _('Fragen offen')
+    UNCLEAR = 'unclear', _('Prüfung unklar')
+
+
 class ItemStatus(models.TextChoices):
     INBOX = 'Inbox', _('📥 Inbox')
     BACKLOG = 'Backlog', _('📋 Backlog')
@@ -483,6 +490,16 @@ class Project(models.Model):
     auto_triage = models.BooleanField(
         default=False,
         help_text=_('Automatically triage new Inbox items with a read-only agent run.'),
+    )
+    # Opt-ins for the readiness check of Backlog items (read-only
+    # ``readiness`` queue job) and for implementing ready items right away.
+    auto_readiness = models.BooleanField(
+        default=False,
+        help_text=_('Automatically check Backlog items against the code with a read-only agent run.'),
+    )
+    auto_implement_ready = models.BooleanField(
+        default=False,
+        help_text=_('Automatically enqueue Backlog items for implementation when the readiness check finds no open questions.'),
     )
     clients = models.ManyToManyField(Organisation, blank=True, related_name='projects')
     # Which users this project is relevant for (#1248). Deliberately a plain
@@ -955,6 +972,15 @@ class Item(models.Model):
     qualification_summary = models.TextField(
         blank=True,
         help_text=_('Short rationale and recommendation of the triage agent (Markdown)'),
+    )
+    # Readiness marker: empty ``readiness_checked_at`` = not checked yet.
+    readiness_checked_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=_('When the item was last checked for readiness; empty = not checked yet'),
+    )
+    readiness_result = models.CharField(
+        max_length=20, blank=True, choices=ItemReadinessResult.choices,
+        help_text=_('Outcome of the last readiness check'),
     )
     suggested_model = models.CharField(
         max_length=20,
@@ -2309,6 +2335,7 @@ class ClaudeQueueJobKind(models.TextChoices):
     EPIC = 'epic', _('Epic orchestration')
     REVIEW = 'review', _('Review')
     TRIAGE = 'triage', _('Triage')
+    READINESS = 'readiness', _('Readiness')
 
 
 class ClaudeQueueReviewVerdict(models.TextChoices):
@@ -2744,6 +2771,11 @@ class ClaudeQueueJob(models.Model):
     def is_triage(self):
         """True if this entry is a read-only triage of an inbox item."""
         return self.kind == ClaudeQueueJobKind.TRIAGE
+
+    @property
+    def is_readiness(self):
+        """True if this entry is a read-only readiness check of a backlog item."""
+        return self.kind == ClaudeQueueJobKind.READINESS
 
     @property
     def is_review(self):

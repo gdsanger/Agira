@@ -68,6 +68,9 @@
                         <strong>{{ item.title }}</strong>
                     </a>
                     {% include "partials/item_agent_state_badge.html" %}
+                    {% if item.readiness_checked_at %}
+                    <span class="badge {% if item.readiness_result == 'ready' %}bg-success{% elif item.readiness_result == 'questions' %}bg-warning text-dark{% else %}bg-secondary{% endif %}" title="{{ item.readiness_checked_at|date:'Y-m-d H:i' }}">Readiness: {{ item.get_readiness_result_display|default:"geprüft" }} · {{ item.readiness_checked_at|date:"Y-m-d" }}</span>
+                    {% endif %}
                     {% if item.description %}
                     <br><small class="text-muted">{{ item.description|truncatewords:15 }}</small>
                     {% endif %}

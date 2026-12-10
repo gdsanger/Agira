@@ -201,7 +201,7 @@ def enqueue_item_for_claude(
     with transaction.atomic():
         locked_item = Item.objects.select_for_update().get(pk=item.pk)
 
-        # A review or triage job is not an implementation run (#1286); it must
+        # A review, triage or readiness job is not an implementation run (#1286); it must
         # not make the item look "already enqueued".
         existing_job = ClaudeQueueJob.objects.filter(
             item=locked_item,
@@ -211,7 +211,9 @@ def enqueue_item_for_claude(
                 ClaudeQueueJobStatus.RUNNING,
             ],
         ).exclude(
-            kind__in=[ClaudeQueueJobKind.REVIEW, ClaudeQueueJobKind.TRIAGE],
+            kind__in=[
+                ClaudeQueueJobKind.REVIEW, ClaudeQueueJobKind.TRIAGE, ClaudeQueueJobKind.READINESS,
+            ],
         ).order_by('-created_at').first()
         if existing_job is not None:
             return existing_job, False
@@ -398,8 +400,10 @@ def enqueue_review_for_claude(
     return job, True
 
 
-def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
-    """Enqueue a read-only ``triage`` job for ``item``.
+def _enqueue_read_only_assessment(
+    item: Item, actor, kind: str, verb: str, label: str,
+) -> tuple[ClaudeQueueJob, bool]:
+    """Enqueue a read-only assessment job (``triage``, ``readiness``).
 
     Credential, model and auth resolution are those of a Claude review; the
     provider is always Claude. Like a review this neither moves the item nor
@@ -407,7 +411,7 @@ def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
     any epic chain (``parent_job`` empty).
 
     Returns ``(job, created)``; ``created`` is False when a queued, running or
-    waiting triage job for the item already exists — that one is returned.
+    waiting job of this kind for the item already exists — that one is returned.
     """
     provider = AgentProvider.CLAUDE
     with transaction.atomic():
@@ -415,7 +419,7 @@ def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
 
         existing_job = ClaudeQueueJob.objects.filter(
             item=locked_item,
-            kind=ClaudeQueueJobKind.TRIAGE,
+            kind=kind,
             status__in=[
                 ClaudeQueueJobStatus.QUEUED,
                 ClaudeQueueJobStatus.RUNNING,
@@ -434,7 +438,7 @@ def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
             item=locked_item,
             project=locked_item.project,
             status=ClaudeQueueJobStatus.QUEUED,
-            kind=ClaudeQueueJobKind.TRIAGE,
+            kind=kind,
             provider=provider,
             model=model,
             auth_user=auth_user,
@@ -444,15 +448,33 @@ def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
 
     who = auth_user.username if auth_user else 'host'
     ActivityService().log(
-        verb='item.claude_triage_enqueued',
+        verb=verb,
         target=locked_item,
         actor=actor,
         summary=(
-            f'Triage enqueued for {_provider_label(provider)} (job #{job.pk}, model={model}, '
+            f'{label} enqueued for {_provider_label(provider)} (job #{job.pk}, model={model}, '
             f'auth={auth_mode} via {who})'
         ),
     )
     return job, True
+
+
+def enqueue_triage(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
+    """Enqueue a read-only ``triage`` job for ``item`` (see the helper)."""
+    return _enqueue_read_only_assessment(
+        item, actor, ClaudeQueueJobKind.TRIAGE, 'item.claude_triage_enqueued', 'Triage',
+    )
+
+
+def enqueue_readiness(item: Item, actor=None) -> tuple[ClaudeQueueJob, bool]:
+    """Enqueue a read-only ``readiness`` job for ``item`` (see the helper).
+
+    No status change, no description change, no duplicate while one is waiting.
+    """
+    return _enqueue_read_only_assessment(
+        item, actor, ClaudeQueueJobKind.READINESS,
+        'item.claude_readiness_enqueued', 'Readiness check',
+    )
 
 
 def create_sub_issue_job(sub_issue: Item, epic_job: ClaudeQueueJob, *, actor=None):

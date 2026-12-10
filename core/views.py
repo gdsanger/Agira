@@ -297,6 +297,8 @@ def project_create(request):
             github_repo=request.POST.get('github_repo', ''),
             default_branch=request.POST.get('default_branch', '').strip() or 'main',
             auto_triage='1' in request.POST.getlist('auto_triage'),
+            auto_readiness='1' in request.POST.getlist('auto_readiness'),
+            auto_implement_ready='1' in request.POST.getlist('auto_implement_ready'),
         )
         # Whoever creates a project obviously works on it, so assign them right
         # away (#1248) — otherwise the redirect below would land on a project
@@ -339,6 +341,10 @@ def project_edit(request, id):
         # other forms that omit the field leave the setting alone.
         if 'auto_triage' in request.POST:
             project.auto_triage = '1' in request.POST.getlist('auto_triage')
+        if 'auto_readiness' in request.POST:
+            project.auto_readiness = '1' in request.POST.getlist('auto_readiness')
+        if 'auto_implement_ready' in request.POST:
+            project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
         project.save()
         
         return JsonResponse({
@@ -6125,6 +6131,10 @@ def project_update(request, id):
         # other forms that omit the field leave the setting alone.
         if 'auto_triage' in request.POST:
             project.auto_triage = '1' in request.POST.getlist('auto_triage')
+        if 'auto_readiness' in request.POST:
+            project.auto_readiness = '1' in request.POST.getlist('auto_readiness')
+        if 'auto_implement_ready' in request.POST:
+            project.auto_implement_ready = '1' in request.POST.getlist('auto_implement_ready')
         project.save()
         return JsonResponse({'success': True, 'message': 'Project updated successfully'})
     except Exception as e:
