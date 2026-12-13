@@ -94,6 +94,10 @@ class AgiraClient:
         return self._request("POST", f"items/{item_id}/copy",
                              json=payload, user_token=user_token)
 
+    # ----- Agent Queue ----------------------------------------------------
+    def list_agent_queue_attention(self) -> list:
+        return self._request("GET", "agent-queue/attention")
+
     # ----- Changes --------------------------------------------------------
     def list_changes(self, params: dict | None = None) -> list:
         from urllib.parse import urlencode

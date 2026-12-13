@@ -115,6 +115,10 @@ ITEMS (issues): list_projects, get_project, list_open_items, get_item,
   Use copy_item when one problem affects several projects and each project
   needs its own issue (the original is kept and linked as "Related").
 
+AGENT QUEUE: list_agent_queue_attention (read-only) lists queue jobs that
+  wait for a human ("Überprüfen", "Merge fehlt"). Confirming or merging is
+  human-only and not available here.
+
 CHANGES (ITIL-style change records, e.g. a planned deployment/rollout):
   describe_changes   -> START HERE: explains the model, status workflow,
                         risk levels, field formats and what is NOT allowed.
@@ -187,6 +191,24 @@ def get_item_context(item_id: int) -> dict:
     Agira items) as top-level fields.
     """
     return _client().get_item_context(item_id)
+
+
+@mcp.tool()
+def list_agent_queue_attention() -> list:
+    """
+    List Agent Queue jobs that wait for a human (read-only).
+
+    Covers the board columns "Überprüfen" (unclear or possibly incomplete run,
+    review with deviations, review passed with hints) and "Merge fehlt"
+    (finished run whose GitHub PR is not merged yet). Each case has ``job_id``,
+    ``state``, ``column`` (``to_check`` | ``merge_missing``), ``reason`` (the
+    label shown on the card), ``item`` (id, title, url), ``project``,
+    ``pr_number``/``pr_url`` and ``job_url``.
+
+    Confirming a review or merging a PR is a human action in Agira or on
+    GitHub; this server offers no tool for it.
+    """
+    return _client().list_agent_queue_attention()
 
 
 # --------------------------------------------------------------------------
