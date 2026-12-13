@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% load agira_filters %}
+
+{% block title %}Zugriff zulassen - Agira{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="row justify-content-center align-items-center" style="min-height: 70vh;">
+        <div class="col-md-6 col-lg-5">
+            <div class="card">
+                <div class="card-body">
+                    <div class="text-center mb-4">
+                        <h1 class="h3"><i class="bi bi-shield-lock"></i> Zugriff auf Agira</h1>
+                    </div>
+
+                    {% if not error %}
+                    <form id="authorizationForm" method="post">
+                        {% csrf_token %}
+                        {% for field in form %}{% if field.is_hidden %}{{ field }}{% endif %}{% endfor %}
+
+                        <p>
+                            Die Anwendung <strong>{{ application.name }}</strong> möchte über MCP
+                            in Ihrem Namen auf Agira zugreifen
+                            (angemeldet als <strong>{{ request.user.get_username }}</strong>).
+                        </p>
+
+                        <div class="alert alert-warning">
+                            <div class="small text-uppercase">Rückleitung nach der Entscheidung an</div>
+                            <div class="fs-5 fw-bold text-break">{{ redirect_uri|uri_host }}</div>
+                            <div class="small text-muted text-break">{{ redirect_uri }}</div>
+                        </div>
+
+                        <p class="mb-1">Angefragte Berechtigung:</p>
+                        <ul>
+                            {% for scope in scopes_descriptions %}<li>{{ scope }}</li>{% endfor %}
+                        </ul>
+                        <p class="text-muted small">
+                            Lassen Sie den Zugriff nur zu, wenn Sie diese Verbindung selbst gestartet haben.
+                            Ein Administrator kann ihn im Admin-Bereich (Django OAuth Toolkit) widerrufen.
+                        </p>
+
+                        {% if form.errors %}<div class="alert alert-danger">{{ form.errors }}</div>{% endif %}
+                        {{ form.non_field_errors }}
+
+                        <div class="d-flex justify-content-between">
+                            <input type="submit" class="btn btn-outline-secondary" value="Ablehnen"/>
+                            <input type="submit" class="btn btn-primary" name="allow" value="Zulassen"/>
+                        </div>
+                    </form>
+                    {% else %}
+                    <div class="alert alert-danger">
+                        <strong>Fehler: {{ error.error }}</strong>
+                        <p class="mb-0">{{ error.description }}</p>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

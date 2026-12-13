@@ -23,6 +23,12 @@ MCP_USER_TOKEN_HEADER = 'HTTP_X_AGIRA_USER_TOKEN'
 # custom headers through its MCP connector, so the personal connector URL uses
 # `?token=<mcp_token>` and the MCP server may forward it unchanged.
 MCP_USER_TOKEN_PARAM = 'token'
+# OAuth access token of the acting user, forwarded by the MCP server when the
+# client connected via OAuth (core/mcp_oauth.py). Takes precedence over the
+# personal token; both ways stay supported side by side.
+MCP_OAUTH_TOKEN_HEADER = 'HTTP_X_AGIRA_OAUTH_TOKEN'
+# Public MCP URL the token was presented to (audience check, RFC 8707).
+MCP_OAUTH_RESOURCE_HEADER = 'HTTP_X_AGIRA_OAUTH_RESOURCE'
 
 
 # Sentinel distinguishing "not resolved yet" from the resolved value None
@@ -47,6 +53,9 @@ def resolve_mcp_user(request):
     """
     Resolve the acting user from the per-user MCP token and cache it on the request.
 
+    An OAuth access token (``x-agira-oauth-token``) wins over the personal token;
+    otherwise the personal token (header, then ``?token=``) is used as before.
+
     Soft phase (#1119): a missing or unknown token is *not* an error. The request
     keeps working with the generic, org-level access it had before — we only log
     a warning so the switch to per-user tokens becomes visible before a follow-up
@@ -62,6 +71,24 @@ def resolve_mcp_user(request):
     if cached is not _MCP_UNRESOLVED:
         # Already resolved by the API middleware — don't query or warn twice.
         return cached
+
+    oauth_token = request.META.get(MCP_OAUTH_TOKEN_HEADER, '').strip()
+    if oauth_token:
+        from core.mcp_oauth import resolve_access_token
+
+        resolved = resolve_access_token(
+            oauth_token, request.META.get(MCP_OAUTH_RESOURCE_HEADER, '').strip()
+        )
+        if resolved is None:
+            logger.warning(
+                'MCP request with an invalid or expired OAuth access token (%s) — '
+                'falling back to anonymous org-level access.',
+                request.path,
+            )
+            request.mcp_user = None
+            return None
+        request.mcp_user = resolved[0]
+        return request.mcp_user
 
     token = get_mcp_token(request)
     if not token:
@@ -854,3 +881,29 @@ def api_agent_queue_record_merge(request, job_id):
         return JsonResponse(answer)
     status = 502 if answer['outcome'] == 'github_error' else 409
     return JsonResponse({**answer, 'error': answer['message']}, status=status)
+
+
+@csrf_exempt
+@require_http_methods(['GET'])
+def api_oauth_token_info(request):
+    """
+    Tell the MCP server whether the forwarded OAuth access token is valid.
+
+    The MCP server calls this (with the shared x-api-secret) before it serves a
+    request that carries ``Authorization: Bearer``; ``active: false`` makes it
+    answer 401 so the client refreshes or logs in again. Returns the user id and
+    the remaining lifetime, never the token or any other secret.
+    """
+    from core.mcp_oauth import resolve_access_token
+
+    token = request.META.get(MCP_OAUTH_TOKEN_HEADER, '').strip()
+    resolved = resolve_access_token(token, request.META.get(MCP_OAUTH_RESOURCE_HEADER, '').strip())
+    if resolved is None:
+        return JsonResponse({'active': False})
+    user, expires_in = resolved
+    return JsonResponse({
+        'active': True,
+        'user_id': user.id,
+        'username': user.username,
+        'expires_in': expires_in,
+    })

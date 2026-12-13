@@ -27,7 +27,7 @@ jobs:
           python-version: '3.13'
           cache: pip
       - name: Abhängigkeiten installieren
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r agira_mcp/requirements.txt
       - name: Django-Systemcheck
         run: python manage.py check --settings=agira.test_settings
       - name: Migrationen vollständig?
@@ -40,4 +40,7 @@ jobs:
           core.services.claude_queue
           core.management.commands.test_run_claude_worker
           core.test_github_pr_webhook
+          core.test_mcp_oauth
+          core.test_user_mcp_token
+          agira_mcp.test_oauth
           --settings=agira.test_settings

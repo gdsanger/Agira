@@ -82,6 +82,7 @@ INSTALLED_APPS = [
     'django_tables2',
     'core',
     'firstaid',
+    'oauth2_provider',
 ]
 
 MIDDLEWARE = [
@@ -216,6 +217,32 @@ AUTH_USER_MODEL = 'core.User'
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'
+
+# OAuth 2.1 for the Agira MCP server, in addition to the personal `?token=`
+# (core/mcp_oauth.py). Agira is the Authorization Server (django-oauth-toolkit
+# under /oauth/); the MCP server is the resource server and asks Agira whether a
+# bearer token is valid. The personal token keeps working unchanged.
+# Issuer = public URL of this Agira instance (no trailing slash).
+MCP_OAUTH_ISSUER = os.getenv('MCP_OAUTH_ISSUER', APP_BASE_URL).rstrip('/')
+# Fixed redirect URIs a dynamically registered client (RFC 7591) may use.
+# Loopback URIs (http://localhost|127.0.0.1:<any port>/callback, Claude Code)
+# are always allowed. Further callbacks (e.g. Jeeves:
+# https://jeeves.example.de/verbindungen/oauth/callback/) are added per
+# environment, comma-separated, in MCP_OAUTH_EXTRA_REDIRECT_URIS.
+MCP_OAUTH_ALLOWED_REDIRECT_URIS = ['https://claude.ai/api/mcp/auth_callback'] + [
+    uri.strip() for uri in os.getenv('MCP_OAUTH_EXTRA_REDIRECT_URIS', '').split(',') if uri.strip()
+]
+
+OAUTH2_PROVIDER = {
+    'OAUTH2_VALIDATOR_CLASS': 'core.mcp_oauth.AgiraOAuth2Validator',
+    'PKCE_REQUIRED': True,
+    'SCOPES': {'mcp': 'Zugriff auf Agira über MCP'},
+    'DEFAULT_SCOPES': ['mcp'],
+    'ACCESS_TOKEN_EXPIRE_SECONDS': 3600,
+    'REFRESH_TOKEN_EXPIRE_SECONDS': 60 * 60 * 24 * 30,
+    'ROTATE_REFRESH_TOKEN': True,
+    'ALLOWED_REDIRECT_URI_SCHEMES': ['https', 'http'],
+}
 
 # Media files (uploads)
 MEDIA_URL = '/media/'
