@@ -23,6 +23,8 @@ urlpatterns = [
 
     # Agent Queue (read-only)
     path('agent-queue/attention', views_api.api_agent_queue_attention, name='api-agent-queue-attention'),
+    path('agent-queue/merge-check', views_api.api_agent_queue_merge_check, name='api-agent-queue-merge-check'),
+    path('agent-queue/jobs/<int:job_id>/record-merge', views_api.api_agent_queue_record_merge, name='api-agent-queue-record-merge'),
 
     # Changes
     path('changes', views_api_changes.api_changes_list, name='api-changes-list'),
