@@ -82,6 +82,13 @@ class AgiraClient:
     def list_open_items(self) -> list:
         return self._request("GET", "items")
 
+    def items_overview(self, state: str, days: int | None = None,
+                       limit: int | None = None) -> dict:
+        from urllib.parse import urlencode
+        params = {'state': state, 'days': days, 'limit': limit}
+        query = urlencode({k: v for k, v in params.items() if v is not None})
+        return self._request("GET", f"items/overview?{query}")
+
     def get_item(self, item_id: int) -> dict:
         return self._request("GET", f"items/{item_id}")
 
@@ -107,6 +114,9 @@ class AgiraClient:
     # ----- Agent Queue ----------------------------------------------------
     def list_agent_queue_attention(self) -> list:
         return self._request("GET", "agent-queue/attention")
+
+    def list_agent_queue_active(self) -> list:
+        return self._request("GET", "agent-queue/active")
 
     def check_agent_queue_merges(self) -> list:
         return self._request("GET", "agent-queue/merge-check")

@@ -15,6 +15,7 @@ urlpatterns = [
     
     # Items
     path('items', views_api.api_items_list, name='api-items-list'),
+    path('items/overview', views_api.api_items_overview, name='api-items-overview'),
     path('items/<int:item_id>', views_api.api_item_detail_handler, name='api-item-detail'),
     path('items/<int:item_id>/context', views_api.api_item_context, name='api-item-context'),
     path('items/<int:item_id>/github-pr', views_api.api_item_link_github_pr, name='api-item-link-github-pr'),
@@ -26,6 +27,7 @@ urlpatterns = [
 
     # Agent Queue (read-only)
     path('agent-queue/attention', views_api.api_agent_queue_attention, name='api-agent-queue-attention'),
+    path('agent-queue/active', views_api.api_agent_queue_active, name='api-agent-queue-active'),
     path('agent-queue/merge-check', views_api.api_agent_queue_merge_check, name='api-agent-queue-merge-check'),
     path('agent-queue/jobs/<int:job_id>/record-merge', views_api.api_agent_queue_record_merge, name='api-agent-queue-record-merge'),
 

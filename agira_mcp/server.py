@@ -130,11 +130,14 @@ Agira is a project/issue management system. This server exposes two domains:
 
 ITEMS (issues): list_projects, get_project, list_open_items, get_item,
   get_item_context, create_item, update_item, copy_item, link_github_pr.
+  list_items_overview (read-only) is the compact list for dashboards: open
+  items, or items closed in the last N days, without descriptions.
   Use copy_item when one problem affects several projects and each project
   needs its own issue (the original is kept and linked as "Related").
 
 AGENT QUEUE: list_agent_queue_attention (read-only) lists queue jobs that
-  wait for a human ("Überprüfen", "Merge fehlt"); check_agent_queue_merges
+  wait for a human ("Überprüfen", "Merge fehlt"); list_agent_queue_active
+  (read-only) lists jobs that are queued or running; check_agent_queue_merges
   (read-only) asks GitHub whether their PRs are merged; record_agent_queue_merge
   records a merge GitHub confirms. Confirming reviews and merging PRs are
   human-only and not available here.
@@ -229,6 +232,40 @@ def list_agent_queue_attention() -> list:
     GitHub; this server offers no tool for it.
     """
     return _client().list_agent_queue_attention()
+
+
+@mcp.tool()
+def list_agent_queue_active() -> list:
+    """
+    List Agent Queue jobs that are queued or running right now (read-only).
+
+    Covers the board columns "Queued" (incl. blocked in an epic chain) and
+    "Running" (incl. orchestrating an epic, waiting for subscription quota),
+    running ones first. Each job has ``job_id``, ``kind``, ``status``,
+    ``state``, ``column`` (``queued`` | ``running``), ``provider``, ``model``,
+    ``long_running``, ``item`` (id, title, status, url), ``project``,
+    ``parent_job_id``, ``pr_number``/``pr_url``, ``job_url``, ``created_at``,
+    ``started_at`` and ``limit_reset_at``.
+    """
+    return _client().list_agent_queue_active()
+
+
+@mcp.tool()
+def list_items_overview(state: str = "open", days: int = 7, limit: int = 200) -> dict:
+    """
+    Compact item list for dashboards (read-only), across all projects.
+
+    ``state="open"``: items that are not Closed, most recently changed first.
+    ``state="closed"``: items closed within the last ``days`` days (max 90),
+    newest first. ``limit`` caps the list (max 500).
+
+    Returns ``{"items": [...], "total": n, "truncated": bool}``. Each item has
+    ``id``, ``title``, ``status``, ``status_name``, ``project`` (id, name),
+    ``type`` (key, name), ``parent_id``, ``updated_at``, ``closed_at`` and
+    ``url`` – no descriptions; use ``get_item`` for the full item.
+    """
+    return _client().items_overview(
+        state, days=days if state == "closed" else None, limit=limit)
 
 
 @mcp.tool()

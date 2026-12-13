@@ -840,6 +840,60 @@ def api_agent_queue_attention(request):
 
 @csrf_exempt
 @require_http_methods(['GET'])
+def api_agent_queue_active(request):
+    """
+    GET /api/customgpt/agent-queue/active
+
+    Read-only list of Agent Queue jobs in the board columns "Queued" and
+    "Running" (incl. blocked in an epic chain, orchestrating, waiting for quota),
+    running ones first.
+
+    Returns:
+        200: Array of jobs (see ``activity_overview.serialize_job``)
+    """
+    from core.services.activity_overview import active_queue_jobs
+
+    try:
+        return JsonResponse(active_queue_jobs(), safe=False)
+    except Exception as e:
+        logger.error(f"Error listing active agent queue jobs: {e}", exc_info=True)
+        return JsonResponse({'error': 'Internal server error'}, status=500)
+
+
+@csrf_exempt
+@require_http_methods(['GET'])
+def api_items_overview(request):
+    """
+    GET /api/customgpt/items/overview?state=open|closed&days=7&limit=200
+
+    Compact, read-only item list for dashboards: ``state=open`` (default) lists
+    items that are not Closed, most recently changed first; ``state=closed``
+    lists items closed within the last ``days`` days (default 7, max 90),
+    newest first. ``limit`` defaults to 200 (max 500).
+
+    Returns:
+        200: ``{"items": [...], "total": n, "truncated": bool}``
+        400: unknown ``state``
+    """
+    from core.services import activity_overview as overview
+
+    state = request.GET.get('state', 'open')
+    limit = overview.clamp(request.GET.get('limit'), overview.DEFAULT_LIMIT, overview.MAX_LIMIT)
+    try:
+        if state == 'open':
+            return JsonResponse(overview.open_items(limit=limit))
+        if state == 'closed':
+            days = overview.clamp(
+                request.GET.get('days'), overview.DEFAULT_CLOSED_DAYS, overview.MAX_CLOSED_DAYS)
+            return JsonResponse(overview.recently_closed_items(days=days, limit=limit))
+        return JsonResponse({'error': "state must be 'open' or 'closed'"}, status=400)
+    except Exception as e:
+        logger.error(f"Error listing item overview: {e}", exc_info=True)
+        return JsonResponse({'error': 'Internal server error'}, status=500)
+
+
+@csrf_exempt
+@require_http_methods(['GET'])
 def api_agent_queue_merge_check(request):
     """
     GET /api/customgpt/agent-queue/merge-check
