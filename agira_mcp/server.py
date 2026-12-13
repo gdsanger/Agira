@@ -18,6 +18,11 @@ Authentication model (Option B):
   * Agira maps the token to a user and stamps created items' ``responsible``.
   * Soft phase (#1119): a connection without a token is still served (anonymous,
     org-level access as before) and only logs a warning — enforcement follows.
+  * OAuth 2.1 (optional, in addition): with ``AGIRA_OAUTH_ISSUER`` set, a client
+    may connect with ``Authorization: Bearer <token>`` issued by Agira (see
+    ``agira_mcp/oauth.py``). ``/oauth/mcp`` is the OAuth URL: without
+    credentials it answers 401 with the discovery challenge. The personal token
+    keeps working on both paths.
 
 Run locally against a dev instance (stdio):
     AGIRA_BASE_URL=http://localhost:8000 \\
@@ -40,6 +45,7 @@ import os
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
+from . import oauth
 from .client import AgiraClient, AgiraError
 
 logger = logging.getLogger(__name__)
@@ -52,6 +58,15 @@ _UNSET = object()
 _current_user_token: contextvars.ContextVar = contextvars.ContextVar(
     "current_user_token", default=_UNSET
 )
+# OAuth access token of the request (HTTP transport, Authorization: Bearer),
+# forwarded to Agira as x-agira-oauth-token. None for every other connection.
+_current_oauth_token: contextvars.ContextVar = contextvars.ContextVar(
+    "current_oauth_token", default=None
+)
+# Public URL of the MCP endpoint the bearer token was presented to (audience).
+_current_oauth_resource: contextvars.ContextVar = contextvars.ContextVar(
+    "current_oauth_resource", default=None
+)
 
 
 def _client() -> AgiraClient:
@@ -59,7 +74,10 @@ def _client() -> AgiraClient:
     api_secret = os.environ.get("AGIRA_API_SECRET", "")
     if not api_secret:
         raise RuntimeError("AGIRA_API_SECRET is not configured for the MCP server.")
-    return AgiraClient(base_url=base_url, api_secret=api_secret)
+    return AgiraClient(
+        base_url=base_url, api_secret=api_secret,
+        oauth_token=_current_oauth_token.get(), oauth_resource=_current_oauth_resource.get(),
+    )
 
 
 def _user_token() -> str | None:
@@ -646,14 +664,50 @@ def list_organisations() -> list:
 # HTTP transport: capture the per-user token from the connection
 # --------------------------------------------------------------------------
 def _build_http_app():
-    """Wrap the streamable-HTTP ASGI app to extract the per-user token."""
+    """Wrap the streamable-HTTP ASGI app: resolve the caller's credentials.
+
+    Order: OAuth bearer token (when enabled) > personal token (``?token=`` or
+    ``x-agira-user-token``) > none. Without credentials ``/mcp`` stays
+    anonymous (soft phase, #1119) unless ``AGIRA_MCP_ANONYMOUS=deny``;
+    ``/oauth/mcp`` always asks for OAuth (401 + ``WWW-Authenticate``).
+    """
     from urllib.parse import parse_qs
 
     inner = mcp.streamable_http_app()
 
     async def app(scope, receive, send):
-        if scope["type"] == "http":
-            token = None
+        if scope["type"] != "http":
+            await inner(scope, receive, send)
+            return
+
+        path = scope.get("path", "/")
+        oauth_on = oauth.oauth_enabled()
+
+        # Discovery: protected resource metadata (RFC 9728).
+        if oauth_on and path.startswith(oauth.PRM_PREFIX):
+            resource_path = path[len(oauth.PRM_PREFIX):].rstrip("/") or oauth.OAUTH_MCP_PATH
+            if resource_path in (oauth.MCP_PATH, oauth.OAUTH_MCP_PATH) and scope.get("method") == "GET":
+                await oauth.send_json(send, 200, oauth.protected_resource_metadata(resource_path))
+            else:
+                await oauth.send_json(send, 404, {"error": "Not found"})
+            return
+
+        # /oauth/mcp is the same MCP endpoint, only with OAuth required.
+        oauth_path = oauth_on and path.rstrip("/") == oauth.OAUTH_MCP_PATH
+        resource_path = oauth.OAUTH_MCP_PATH if oauth_path else oauth.MCP_PATH
+        if oauth_path:
+            new_path = oauth.MCP_PATH + path[len(oauth.OAUTH_MCP_PATH):]
+            scope = {**scope, "path": new_path, "raw_path": new_path.encode()}
+
+        bearer = oauth.bearer_token(scope) if oauth_on else None
+        token = None
+        if bearer:
+            if not await oauth.token_is_valid(bearer, oauth.resource_url(resource_path)):
+                await oauth.send_unauthorized(
+                    send, resource_path, "Invalid or expired access token", "invalid_token"
+                )
+                return
+        else:
             qs = parse_qs(scope.get("query_string", b"").decode())
             if qs.get("token"):
                 token = qs["token"][0]
@@ -663,22 +717,33 @@ def _build_http_app():
                         token = value.decode()
                         break
             if not token:
+                if oauth_path or not oauth.anonymous_allowed():
+                    if oauth_on:
+                        await oauth.send_unauthorized(send, resource_path, "Missing access token")
+                    else:
+                        await oauth.send_json(send, 401, {"error": "Missing token"})
+                    return
                 # Soft phase (#1119): connections without a personal token stay
                 # allowed and act anonymously in Agira. Logged so we can see who
                 # still uses the old org-wide URL before enforcement lands.
                 logger.warning(
                     "MCP connection without a per-user token (%s) — acting anonymously. "
                     "Use the personal connector URL from the Agira profile "
-                    "(…/mcp/?token=<your-token>).",
+                    "(…/mcp/?token=<your-token>) or OAuth (…/oauth/mcp).",
                     scope.get("path", "/"),
                 )
-            reset = _current_user_token.set(token)
-            try:
-                await inner(scope, receive, send)
-            finally:
-                _current_user_token.reset(reset)
-        else:
+
+        reset_user = _current_user_token.set(token)
+        reset_oauth = _current_oauth_token.set(bearer)
+        reset_resource = _current_oauth_resource.set(
+            oauth.resource_url(resource_path) if bearer else None
+        )
+        try:
             await inner(scope, receive, send)
+        finally:
+            _current_oauth_resource.reset(reset_resource)
+            _current_oauth_token.reset(reset_oauth)
+            _current_user_token.reset(reset_user)
 
     return app
 

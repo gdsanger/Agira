@@ -213,8 +213,57 @@ Danach im Chat testen:
   URL (und damit der `?token=`) wäre für alle gleich → jede Issue bekäme
   denselben `responsible`. Stattdessen trägt **jeder Nutzer seine eigene
   `?token=`-URL** ein.
-- Echte zentrale Identität pro Nutzer bräuchte OAuth statt des
-  Shared-Secret-Modells (derzeit nicht implementiert).
+- Mit OAuth (Abschnitt 7a) geht auch ein zentraler Connector: jeder meldet
+  sich beim Verbinden selbst bei Agira an.
+
+### 7a. OAuth 2.1 (zusätzlich zum Token)
+
+OAuth ist ein **zweiter Weg**, kein Ersatz: `…/mcp?token=…` und Verbindungen
+ohne Token funktionieren unverändert weiter. Agira ist dabei der
+Authorization Server (django-oauth-toolkit unter `/oauth/`, Code in
+`core/mcp_oauth.py`), der MCP-Server die Ressource (`agira_mcp/oauth.py`).
+
+```
+Claude/Jeeves ──Bearer──▶ MCP-Server ──x-api-secret + x-agira-oauth-token──▶ Agira
+      │                     │  (prüft Token über /api/customgpt/oauth/token-info)
+      └── Login + Zustimmung im Browser bei Agira (/oauth/authorize/)
+```
+
+**Agira (.env):**
+
+```ini
+MCP_OAUTH_ISSUER=https://agira.example.de          # öffentliche Agira-URL, Default APP_BASE_URL
+# weitere erlaubte Callback-URLs (Claude-Callback und localhost sind immer erlaubt):
+MCP_OAUTH_EXTRA_REDIRECT_URIS=https://jeeves.example.de/verbindungen/oauth/callback/
+```
+
+Danach `pip install -r requirements.txt` (neu: `django-oauth-toolkit`) und
+`python manage.py migrate` (Tabellen `oauth2_provider_*`). Abgelaufene Tokens
+räumt `python manage.py cleartokens` auf (z. B. täglich). Widerruf einzelner
+Verbindungen: Django-Admin → „Django OAuth Toolkit“ → Access/Refresh tokens.
+
+**MCP-Server (.env):**
+
+```ini
+AGIRA_OAUTH_ISSUER=https://agira.example.de        # wie MCP_OAUTH_ISSUER; leer = OAuth aus
+AGIRA_MCP_PUBLIC_URL=https://agiramcp.example.de   # optional, Default https://<erster AGIRA_MCP_ALLOWED_HOSTS>
+# AGIRA_MCP_ANONYMOUS=deny                         # später: /mcp ohne Token → 401 (Default allow)
+```
+
+**nginx/Proxy:** zusätzlich zu `/mcp` müssen `/oauth/mcp` und
+`/.well-known/oauth-protected-resource` zum MCP-Server durchgereicht werden
+(z. B. `location /oauth/mcp` und `location /.well-known/` wie `location /mcp`).
+Ein Proxy, der den ganzen Host weiterleitet, braucht nichts Neues.
+
+**Verbinden:** Connector-URL **`https://agiramcp.example.de/oauth/mcp`** (ohne
+Token). Ohne Anmeldung antwortet dieser Pfad mit 401 und dem Discovery-Hinweis;
+Claude bzw. Jeeves registrieren sich dann selbst (DCR), der Nutzer meldet sich
+bei Agira an (Passwort oder Azure AD) und bestätigt den Zugriff. Auf `/mcp`
+wird ein Bearer-Token ebenfalls angenommen; dort bleibt aber der anonyme Zugang
+erhalten, deshalb startet ein Client den Login nur über `/oauth/mcp` von selbst.
+
+Tokens sind an die Connector-URL gebunden (RFC 8707 `resource`): ein für
+`/oauth/mcp` ausgestelltes Token gilt nicht auf `/mcp`.
 
 ---
 

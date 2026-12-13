@@ -22,11 +22,17 @@ class AgiraError(Exception):
 class AgiraClient:
     """Wraps the ``/api/customgpt/*`` endpoints of an Agira instance."""
 
-    def __init__(self, base_url: str, api_secret: str, timeout: float = 30.0):
+    def __init__(self, base_url: str, api_secret: str, timeout: float = 30.0,
+                 oauth_token: str | None = None, oauth_resource: str | None = None):
         # e.g. https://agira.example.com  (no trailing slash, no /api/customgpt)
         self.base_url = base_url.rstrip("/")
         self.api_secret = api_secret
         self.timeout = timeout
+        # OAuth access token of the connecting user (OAuth connections only).
+        # Sent on every call; Agira prefers it over the personal token.
+        self.oauth_token = oauth_token
+        # Public MCP URL the token was presented to (Agira checks the audience).
+        self.oauth_resource = oauth_resource
 
     def _headers(self, user_token: str | None) -> dict[str, str]:
         headers = {
@@ -35,6 +41,10 @@ class AgiraClient:
         }
         if user_token:
             headers["x-agira-user-token"] = user_token
+        if self.oauth_token:
+            headers["x-agira-oauth-token"] = self.oauth_token
+            if self.oauth_resource:
+                headers["x-agira-oauth-resource"] = self.oauth_resource
         return headers
 
     def _request(self, method: str, path: str, *, user_token: str | None = None,

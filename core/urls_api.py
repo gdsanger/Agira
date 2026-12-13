@@ -21,6 +21,9 @@ urlpatterns = [
     path('projects/<int:project_id>/items', views_api.api_project_create_item, name='api-project-create-item'),
     path('items/<int:item_id>/copy', views_api.api_item_copy, name='api-item-copy'),
 
+    # OAuth: validity check of a forwarded access token (MCP server)
+    path('oauth/token-info', views_api.api_oauth_token_info, name='api-oauth-token-info'),
+
     # Agent Queue (read-only)
     path('agent-queue/attention', views_api.api_agent_queue_attention, name='api-agent-queue-attention'),
     path('agent-queue/merge-check', views_api.api_agent_queue_merge_check, name='api-agent-queue-merge-check'),

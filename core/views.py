@@ -24,6 +24,7 @@ import json
 import openai
 from google import genai
 from django.utils.safestring import mark_safe
+from django.utils.http import url_has_allowed_host_and_scheme
 import markdown
 import bleach
 from .models import (
@@ -113,8 +114,14 @@ def login_view(request):
             if user.active:
                 # Login the user
                 auth_login(request, user)
-                # Redirect to next page or dashboard
-                return redirect(next_url if next_url else 'dashboard')
+                # Redirect to next page or dashboard. Only local targets: the
+                # OAuth consent page (/oauth/authorize/?...) comes back through
+                # here, and an external `next` would be an open redirect.
+                if next_url and url_has_allowed_host_and_scheme(
+                    next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+                ):
+                    return redirect(next_url)
+                return redirect('dashboard')
             else:
                 # User account is inactive
                 error = 'Ihr Konto ist deaktiviert.'

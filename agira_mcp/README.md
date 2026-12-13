@@ -23,6 +23,11 @@ Claude  --(per-user token)-->  MCP server  --(x-api-secret + x-agira-user-token)
 - **Soft phase:** requests without a valid personal token are not rejected —
   they act anonymously and are logged with a warning. A follow-up issue turns
   this into a hard 401.
+- **OAuth 2.1 (optional, additional):** with `AGIRA_OAUTH_ISSUER` set, clients
+  connect to `…/oauth/mcp` without a token, log in to Agira and approve
+  (DCR + PKCE S256, Agira is the authorization server). The bearer token is
+  checked against Agira and forwarded as `x-agira-oauth-token`. The personal
+  token keeps working. Setup: [SETUP.md §7a](SETUP.md).
 
 ## Tools
 

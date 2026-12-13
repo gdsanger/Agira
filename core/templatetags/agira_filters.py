@@ -212,3 +212,11 @@ def agent_state(item):
     from core.services.claude_queue.item_state import derive_item_agent_state
 
     return derive_item_agent_state(item)
+
+
+@register.filter
+def uri_host(uri):
+    """Hostname (with port, if any) of a URI — shown on the OAuth consent page."""
+    from urllib.parse import urlsplit
+
+    return urlsplit(uri or '').netloc
