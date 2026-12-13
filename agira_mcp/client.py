@@ -98,6 +98,13 @@ class AgiraClient:
     def list_agent_queue_attention(self) -> list:
         return self._request("GET", "agent-queue/attention")
 
+    def check_agent_queue_merges(self) -> list:
+        return self._request("GET", "agent-queue/merge-check")
+
+    def record_agent_queue_merge(self, job_id: int, *, user_token: str | None) -> dict:
+        return self._request("POST", f"agent-queue/jobs/{job_id}/record-merge",
+                             user_token=user_token)
+
     # ----- Changes --------------------------------------------------------
     def list_changes(self, params: dict | None = None) -> list:
         from urllib.parse import urlencode

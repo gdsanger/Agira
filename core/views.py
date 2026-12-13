@@ -1179,39 +1179,10 @@ def claude_queue_job_requeue(request, job_id):
 
 
 def _record_merge_failure_text(exc, job):
-    """A fixed, user-facing reason for a failed merge lookup.
+    """A fixed, user-facing reason for a failed merge lookup (see ``merge_sync.failure_text``)."""
+    from core.services.claude_queue.merge_sync import failure_text
 
-    Picked by exception type only — never the exception text — so the toast says
-    *what kind* of problem it is (token, repo config, PR unknown, ...) without
-    echoing internals. The full traceback stays in the server log.
-    """
-    from core.services.integrations.errors import (
-        IntegrationAuthError,
-        IntegrationDisabled,
-        IntegrationNotConfigured,
-        IntegrationPermanentError,
-        IntegrationRateLimited,
-        IntegrationTemporaryError,
-    )
-
-    if isinstance(exc, IntegrationDisabled):
-        return "GitHub-Integration ist deaktiviert."
-    if isinstance(exc, IntegrationNotConfigured):
-        return "GitHub ist nicht konfiguriert (Token fehlt)."
-    if isinstance(exc, IntegrationAuthError):
-        return "GitHub verweigert den Zugriff – Token und Berechtigungen prüfen."
-    if isinstance(exc, IntegrationRateLimited):
-        return "GitHub-Rate-Limit erreicht – später erneut versuchen."
-    if isinstance(exc, IntegrationPermanentError):
-        return (
-            f"GitHub kennt PR #{job.pr_number} nicht – Repository-Angabe am Projekt "
-            "und PR-Nummer prüfen."
-        )
-    if isinstance(exc, IntegrationTemporaryError):
-        return "GitHub ist nicht erreichbar – später erneut versuchen."
-    if isinstance(exc, ValueError):
-        return "Am Projekt ist kein GitHub-Repository hinterlegt."
-    return "Merge-Abgleich fehlgeschlagen – Details stehen im Server-Log."
+    return failure_text(exc, job.pr_number)
 
 
 @login_required
@@ -1224,32 +1195,12 @@ def claude_queue_job_record_merge(request, job_id):
     does not report the PR as merged, so nothing is recorded that did not happen.
     """
     job = get_object_or_404(ClaudeQueueJob.objects.select_related('item', 'project', 'auth_user'), id=job_id)
-    if not job.pr_number:
-        return HttpResponse(f"Job #{job.id} has no PR.", status=400)
+    from core.services.claude_queue.merge_sync import record_merge
 
-    from core.services.github.service import GitHubService
-
-    try:
-        result = GitHubService().apply_pr_state_from_github(job.item, job.pr_number)
-    except Exception as exc:  # noqa: BLE001 — details stay in the log, not in the response
-        logger.exception("Manual merge record failed for job #%s", job.id)
-        return HttpResponse(_record_merge_failure_text(exc, job), status=502)
-
-    if not result.get('matched'):
-        logger.warning("Record merge refused for job #%s: no PR mapping for PR #%s", job.id, job.pr_number)
-        return HttpResponse(
-            f"Kein PR-Mapping für PR #{job.pr_number} gefunden – Merge nicht hinterlegt.",
-            status=400,
-        )
-    if result.get('new_state') != 'merged':
-        logger.warning(
-            "Record merge refused for job #%s: PR #%s is '%s' on GitHub, not merged",
-            job.id, job.pr_number, result.get('new_state'),
-        )
-        return HttpResponse(
-            f"PR #{job.pr_number} ist auf GitHub nicht gemergt (Status: {result.get('new_state')}).",
-            status=400,
-        )
+    answer = record_merge(job)
+    if not answer['recorded']:
+        status = 502 if answer['outcome'] == 'github_error' else 400
+        return HttpResponse(answer['message'], status=status)
 
     job.refresh_from_db()
     return _claude_queue_action_response(request, job)

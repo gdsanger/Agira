@@ -116,7 +116,9 @@ ITEMS (issues): list_projects, get_project, list_open_items, get_item,
   needs its own issue (the original is kept and linked as "Related").
 
 AGENT QUEUE: list_agent_queue_attention (read-only) lists queue jobs that
-  wait for a human ("Überprüfen", "Merge fehlt"). Confirming or merging is
+  wait for a human ("Überprüfen", "Merge fehlt"); check_agent_queue_merges
+  (read-only) asks GitHub whether their PRs are merged; record_agent_queue_merge
+  records a merge GitHub confirms. Confirming reviews and merging PRs are
   human-only and not available here.
 
 CHANGES (ITIL-style change records, e.g. a planned deployment/rollout):
@@ -211,9 +213,34 @@ def list_agent_queue_attention() -> list:
     return _client().list_agent_queue_attention()
 
 
+@mcp.tool()
+def check_agent_queue_merges() -> list:
+    """
+    Ask GitHub for the PR state of every Agent Queue job in "Merge fehlt" (read-only).
+
+    Each entry has ``job_id``, ``pr_number``, ``pr_url``, ``item_id``, ``github_state``
+    (``merged`` | ``open`` | ``closed``, or null when GitHub could not answer) and ``error``.
+    Nothing is recorded; use ``record_agent_queue_merge`` for a job whose PR is merged.
+    """
+    return _client().check_agent_queue_merges()
+
+
 # --------------------------------------------------------------------------
 # Write tools
 # --------------------------------------------------------------------------
+@mcp.tool()
+def record_agent_queue_merge(job_id: int) -> dict:
+    """
+    Record the merge of an Agent Queue job's PR, like "Merge nachtragen" in the queue.
+
+    Agira asks GitHub first and records nothing unless GitHub reports the PR as merged
+    (then the item status, PR description, RAG index and epic chain follow as after the
+    webhook). This never merges a PR. Returns ``recorded`` and ``outcome``; a refusal
+    (not merged, no PR, GitHub unreachable) comes back as an error.
+    """
+    return _client().record_agent_queue_merge(job_id, user_token=_user_token())
+
+
 @mcp.tool()
 def create_item(
     project_id: int,

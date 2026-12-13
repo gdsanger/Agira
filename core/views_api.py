@@ -809,3 +809,48 @@ def api_agent_queue_attention(request):
     except Exception as e:
         logger.error(f"Error listing agent queue attention cases: {e}", exc_info=True)
         return JsonResponse({'error': 'Internal server error'}, status=500)
+
+
+@csrf_exempt
+@require_http_methods(['GET'])
+def api_agent_queue_merge_check(request):
+    """
+    GET /api/customgpt/agent-queue/merge-check
+
+    Read-only: GitHub's state of the PR of every job in "Merge fehlt". Nothing is applied.
+    """
+    from core.services.claude_queue.merge_sync import check_merges
+
+    try:
+        return JsonResponse(check_merges(), safe=False)
+    except Exception as e:
+        logger.error(f"Error checking agent queue merges: {e}", exc_info=True)
+        return JsonResponse({'error': 'Internal server error'}, status=500)
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def api_agent_queue_record_merge(request, job_id):
+    """
+    POST /api/customgpt/agent-queue/jobs/{job_id}/record-merge
+
+    Records the merge of the job's PR, exactly like "Merge nachtragen" in the queue: GitHub is
+    asked first and nothing is recorded unless it reports the PR as merged. Never merges.
+
+    Returns:
+        200: recorded
+        404: unknown job
+        409: not recorded (no PR, no mapping, not merged on GitHub)
+        502: GitHub could not be asked
+    """
+    from core.models import ClaudeQueueJob
+    from core.services.claude_queue.merge_sync import record_merge
+
+    job = ClaudeQueueJob.objects.select_related('item', 'project').filter(pk=job_id).first()
+    if job is None:
+        return JsonResponse({'error': f'Job {job_id} not found'}, status=404)
+    answer = record_merge(job)
+    if answer['recorded']:
+        return JsonResponse(answer)
+    status = 502 if answer['outcome'] == 'github_error' else 409
+    return JsonResponse({**answer, 'error': answer['message']}, status=status)
