@@ -787,3 +787,25 @@ def api_item_context(request, item_id):
     except Exception as e:
         logger.error(f"Error getting context for item {item_id}: {e}", exc_info=True)
         return JsonResponse({'error': 'Internal server error'}, status=500)
+
+
+@csrf_exempt
+@require_http_methods(['GET'])
+def api_agent_queue_attention(request):
+    """
+    GET /api/customgpt/agent-queue/attention
+
+    Read-only list of Agent Queue jobs that wait for a human: the board columns
+    "Überprüfen" (unclear run, review deviation, review passed with hints) and
+    "Merge fehlt" (PR not merged yet). Confirming or merging stays in Agira/GitHub.
+
+    Returns:
+        200: Array of attention cases (see ``claude_queue.attention.serialize``)
+    """
+    from core.services.claude_queue.attention import attention_cases
+
+    try:
+        return JsonResponse(attention_cases(), safe=False)
+    except Exception as e:
+        logger.error(f"Error listing agent queue attention cases: {e}", exc_info=True)
+        return JsonResponse({'error': 'Internal server error'}, status=500)
