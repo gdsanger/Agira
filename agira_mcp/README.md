@@ -38,6 +38,8 @@ Claude  --(per-user token)-->  MCP server  --(x-api-secret + x-agira-user-token)
 | `list_open_items` | `GET /items` or `/projects/{id}/open-items` | read |
 | `get_item` | `GET /items/{id}` | read |
 | `get_item_context` | `GET /items/{id}/context` (RAG) | read |
+| `list_items_overview` | `GET /items/overview?state=open\|closed&days=&limit=` (compact, for dashboards) | read |
+| `list_agent_queue_active` | `GET /agent-queue/active` (Queued/Running) | read |
 | `create_item` | `POST /projects/{id}/items` | write |
 | `update_item` | `PATCH /items/{id}` | write |
 
