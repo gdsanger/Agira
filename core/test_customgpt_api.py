@@ -940,3 +940,33 @@ class CustomGPTItemLinkGitHubPRAPITest(TestCase):
         response = self._link(item.id, 1)
         self.assertEqual(response.status_code, 400)
         self.assertIn('error', json.loads(response.content))
+
+
+class CustomGPTItemTypesAPITest(TestCase):
+    """GET /api/customgpt/item-types lists the active types for create_item."""
+
+    def setUp(self):
+        os.environ['CUSTOMGPT_API_SECRET'] = 'test-secret-123'
+        self.headers = {'HTTP_X_API_SECRET': 'test-secret-123'}
+        ItemType.objects.all().delete()
+        self.bug = ItemType.objects.create(key='bug', name='Bug', description='Fehler')
+        self.feature = ItemType.objects.create(key='feature', name='Feature')
+        ItemType.objects.create(key='old', name='Alt', is_active=False)
+
+    def tearDown(self):
+        os.environ.pop('CUSTOMGPT_API_SECRET', None)
+
+    def test_lists_active_types_by_name(self):
+        response = self.client.get('/api/customgpt/item-types', **self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), [
+            {'id': self.bug.id, 'key': 'bug', 'name': 'Bug', 'description': 'Fehler'},
+            {'id': self.feature.id, 'key': 'feature', 'name': 'Feature', 'description': ''},
+        ])
+
+    def test_requires_secret(self):
+        self.assertEqual(self.client.get('/api/customgpt/item-types').status_code, 401)
+
+    def test_is_read_only(self):
+        response = self.client.post('/api/customgpt/item-types', **self.headers)
+        self.assertEqual(response.status_code, 405)

@@ -75,6 +75,9 @@ class AgiraClient:
     def get_project(self, project_id: int) -> dict:
         return self._request("GET", f"projects/{project_id}")
 
+    def list_item_types(self) -> list:
+        return self._request("GET", "item-types")
+
     def get_project_open_items(self, project_id: int) -> list:
         return self._request("GET", f"projects/{project_id}/open-items")
 

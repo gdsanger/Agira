@@ -206,6 +206,30 @@ def api_projects_list(request):
 
 
 @csrf_exempt
+@require_http_methods(['GET'])
+def api_item_types_list(request):
+    """
+    GET /api/customgpt/item-types
+
+    Read-only list of the active item types (``id``, ``key``, ``name``,
+    ``description``), so a client can pick a valid ``type_id`` for
+    ``POST /projects/{id}/items`` instead of guessing a number.
+
+    Returns:
+        200: Array of item types, ordered by name
+    """
+    try:
+        types = ItemType.objects.filter(is_active=True).order_by('name', 'id')
+        return JsonResponse([
+            {'id': t.id, 'key': t.key, 'name': t.name, 'description': t.description}
+            for t in types
+        ], safe=False)
+    except Exception as e:
+        logger.error(f"Error listing item types: {e}", exc_info=True)
+        return JsonResponse({'error': 'Internal server error'}, status=500)
+
+
+@csrf_exempt
 def api_project_detail_handler(request, project_id):
     """
     Handle GET/PUT/PATCH for /api/customgpt/projects/{project_id}
