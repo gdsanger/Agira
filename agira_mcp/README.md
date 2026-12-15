@@ -35,6 +35,7 @@ Claude  --(per-user token)-->  MCP server  --(x-api-secret + x-agira-user-token)
 |------|----------|--|
 | `list_projects` | `GET /projects` | read |
 | `get_project` | `GET /projects/{id}` | read |
+| `list_item_types` | `GET /item-types` (active types, `id` = `type_id` for `create_item`) | read |
 | `list_open_items` | `GET /items` or `/projects/{id}/open-items` | read |
 | `get_item` | `GET /items/{id}` | read |
 | `get_item_context` | `GET /items/{id}/context` (RAG) | read |

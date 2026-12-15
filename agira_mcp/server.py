@@ -128,8 +128,10 @@ _security = _transport_security()
 _INSTRUCTIONS = """\
 Agira is a project/issue management system. This server exposes two domains:
 
-ITEMS (issues): list_projects, get_project, list_open_items, get_item,
-  get_item_context, create_item, update_item, copy_item, link_github_pr.
+ITEMS (issues): list_projects, get_project, list_item_types, list_open_items,
+  get_item, get_item_context, create_item, update_item, copy_item,
+  link_github_pr. list_item_types (read-only) gives the valid ``type_id``
+  values for create_item.
   list_items_overview (read-only) is the compact list for dashboards: open
   items, or items closed in the last N days, without descriptions.
   Use copy_item when one problem affects several projects and each project
@@ -175,6 +177,15 @@ def list_projects() -> list:
 def get_project(project_id: int) -> dict:
     """Get a single Agira project by its numeric id."""
     return _client().get_project(project_id)
+
+
+@mcp.tool()
+def list_item_types() -> list:
+    """
+    List the active Agira item types (read-only): ``id``, ``key``, ``name``
+    and ``description``. ``id`` is the ``type_id`` that ``create_item`` takes.
+    """
+    return _client().list_item_types()
 
 
 @mcp.tool()
@@ -313,7 +324,7 @@ def create_item(
 
     The connecting user is recorded as the item's ``responsible`` (the user
     must have the Agira "Agent" role). ``title`` and ``type_id`` are required.
-    Use ``list_projects`` / project details to find valid ``type_id`` values.
+    Use ``list_item_types`` to find valid ``type_id`` values.
 
     ``parent_id`` optionally sets the parent item (e.g. an Epic) the new item
     belongs to. Leave it unset to create the item without a parent. The

@@ -22,6 +22,9 @@ urlpatterns = [
     path('projects/<int:project_id>/items', views_api.api_project_create_item, name='api-project-create-item'),
     path('items/<int:item_id>/copy', views_api.api_item_copy, name='api-item-copy'),
 
+    # Item types (read-only)
+    path('item-types', views_api.api_item_types_list, name='api-item-types-list'),
+
     # OAuth: validity check of a forwarded access token (MCP server)
     path('oauth/token-info', views_api.api_oauth_token_info, name='api-oauth-token-info'),
 
